@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-192.png">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=7">
 <title>Reihenweise</title>
 </head>
 <body>
@@ -24,14 +24,26 @@
     <button id="btn-import" class="btn ghost">Importieren</button>
   </header>
   <main id="proj-list" class="list"></main>
-  <button id="btn-new" class="fab">+ Neues Muster</button>
+  <button id="btn-new" class="fab">+ Neues Projekt</button>
   <input type="file" id="file-import" accept=".json,application/json" hidden>
+</section>
+
+<!-- ===== Projekt (mehrere Muster nebeneinander) ===== -->
+<section id="scr-proj" class="screen" hidden>
+  <header class="bar">
+    <button class="btn ghost" data-act="home">‹ Projekte</button>
+    <h2 id="proj-title" class="title"></h2>
+    <div class="sp"></div>
+    <button class="btn ghost icon" id="btn-pset" title="Einstellungen">⚙︎</button>
+    <button class="btn primary" id="btn-ptoknit">Stricken</button>
+  </header>
+  <main id="proj-body" class="proj-body"></main>
 </section>
 
 <!-- ===== Editor ===== -->
 <section id="scr-edit" class="screen" hidden>
   <header class="bar">
-    <button class="btn ghost" data-act="home">‹ Muster</button>
+    <button class="btn ghost" data-act="proj">‹ Projekt</button>
     <h2 id="edit-title" class="title"></h2>
     <div class="sp"></div>
     <button class="btn ghost icon" id="btn-undo" title="Rückgängig">↶</button>
@@ -62,7 +74,7 @@
     </div>
     <div class="rowinfo"><b id="knit-row">Reihe 1</b><small id="knit-sub"></small></div>
     <div class="sp"></div>
-    <button class="btn ghost icon" id="btn-kedit" title="Muster bearbeiten">✎</button>
+    <button class="btn ghost icon" id="btn-kedit" title="Projekt bearbeiten">✎</button>
   </header>
   <div class="knit-main" id="knit-main">
     <div class="chart-wrap" id="knit-wrap">
@@ -89,6 +101,6 @@
 </section>
 
 <div id="toast" class="toast" hidden></div>
-<script src="app.js"></script>
+<script src="app.js?v=7"></script>
 </body>
 </html>

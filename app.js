@@ -2,8 +2,9 @@
 /* =====================================================================
    Reihenweise – Strickschrift-Begleiter
    Rechte Masche = V, linke Masche = Ω.
-   Rückreihen: Symbole der aktiven Reihe werden auf die Rückseiten-Masche
-   umgerechnet (nicht gespiegelt). Diagramm wird von unten nach oben gelesen.
+   Ein Projekt (z. B. „Pullover“) enthält mehrere Muster, die nebeneinander liegen.
+   Jedes Muster wiederholt sich mit seiner eigenen Höhe endlos nach oben.
+   Rückreihen: Symbole der aktiven Reihe werden umgerechnet (nicht gespiegelt).
    ===================================================================== */
 
 /* ---------- Symbole ---------- */
@@ -56,6 +57,7 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 const grid = (h, w, v) => Array.from({ length: h }, () => Array(w).fill(v));
 const esc = s => String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 const DPR = () => Math.min(window.devicePixelRatio || 1, 3);
+const FONT = '-apple-system, "Segoe UI", system-ui, sans-serif';
 function lum(hex) {
   const n = parseInt(hex.slice(1), 16);
   return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
@@ -89,7 +91,8 @@ const DB = {
 };
 
 let projects = [];
-let cur = null;
+let cur = null;      // aktuelles Projekt (z. B. „Pullover“)
+let curPat = null;   // Muster, das gerade im Editor bearbeitet wird
 let saveT;
 function saveSoon() {
   if (!cur) return;
@@ -105,32 +108,61 @@ function saveNow() {
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveNow(); });
 window.addEventListener('pagehide', saveNow);
 
-/* ---------- Projekt-Modell ---------- */
-function newProject({ name, w, h, round = false, firstWS = false }) {
+/* ---------- Modell: Projekt → Muster + Anordnung ---------- */
+const PALETTE = ['#f3e9dc', '#2d2620', '#c0392b', '#2e86c1', '#f1c40f', '#27ae60'];
+function newPattern({ name, w, h }) {
   return {
-    id: uid(), name, w, h, round, firstWS, created: Date.now(), updated: Date.now(),
+    id: uid(), name, w, h,
     sym: grid(h, w, 'k'), col: grid(h, w, -1), cab: {}, ins: {},
-    palette: ['#f3e9dc', '#2d2620', '#c0392b', '#2e86c1', '#f1c40f', '#27ae60'],
-    abs: 0, rep: { from: 1, to: h, times: 0 },
-    view: 'both', box: null, boxOn: false,
-    img: null, imgOp: 0.5, crop: { l: 0, r: 0, t: 0, b: 0 },
-    vk: null, ve: null,
+    palette: [...PALETTE], rep: { from: 1, to: h, times: 0 },
+    img: null, imgOp: 0.5, crop: { l: 0, r: 0, t: 0, b: 0 }, ve: null,
   };
 }
-// Alte Speicherstände auf das neue Modell (absolute Reihenzahl) bringen
-function migrate(p) {
-  if (p.abs == null) p.abs = Array.isArray(p.hist) ? p.hist.length : 0;
-  delete p.hist; delete p.row; delete p.repIdx;
-  if (!p.rep) p.rep = { from: 1, to: p.h, times: 0 };
+function newProject({ name, round = false, firstWS = false }) {
+  return {
+    id: uid(), name, round, firstWS, created: Date.now(), updated: Date.now(),
+    patterns: [], layout: [],   // layout: {kind:'pat', pid} | {kind:'plain', n, s:'k'|'p'}
+    abs: 0, view: 'both', box: null, boxOn: false, vk: null,
+  };
+}
+const patById = (pr, id) => pr.patterns.find(p => p.id === id);
+const patUses = (pr, id) => pr.layout.filter(it => it.kind === 'pat' && it.pid === id).length;
+function fixPattern(p) {
   if (!p.ins) p.ins = {};
+  if (!p.cab) p.cab = {};
+  if (!p.palette) p.palette = [...PALETTE];
+  if (!p.rep) p.rep = { from: 1, to: p.h, times: 0 };
+  if (!p.crop) p.crop = { l: 0, r: 0, t: 0, b: 0 };
+  if (p.imgOp == null) p.imgOp = 0.5;
   return p;
 }
-// p.abs = Anzahl fertig gestrickter Reihen. rep.times 0 = endlos.
+// Alte Speicherstände (ein Muster = ein Projekt) auf das neue Modell bringen
+function migrate(o) {
+  if (Array.isArray(o.patterns)) {
+    o.patterns.forEach(fixPattern);
+    if (!Array.isArray(o.layout)) o.layout = o.patterns.map(p => ({ kind: 'pat', pid: p.id }));
+    if (o.abs == null) o.abs = 0;
+    return o;
+  }
+  const pat = fixPattern({
+    id: uid(), name: o.name, w: o.w, h: o.h, sym: o.sym, col: o.col, cab: o.cab, ins: o.ins,
+    palette: o.palette, rep: o.rep, img: o.img || null, imgOp: o.imgOp, crop: o.crop, ve: o.ve || null,
+  });
+  return {
+    id: o.id || uid(), name: o.name, round: !!o.round, firstWS: !!o.firstWS,
+    created: o.created || Date.now(), updated: o.updated || Date.now(),
+    patterns: [pat], layout: [{ kind: 'pat', pid: pat.id }],
+    abs: o.abs != null ? o.abs : (Array.isArray(o.hist) ? o.hist.length : 0),
+    view: o.view || 'both', box: o.box || null, boxOn: !!o.boxOn, vk: null,
+  };
+}
+
+// Wiederholung eines Musters: rep.times 0 = endlos
 function totalRows(p) {
   const f = p.rep.from - 1, t = p.rep.to - 1, L = t - f + 1, n = p.rep.times;
   return n === 0 ? Infinity : f + L * n + (p.h - 1 - t);
 }
-// absolute Reihe a → Reihe im Diagramm + Mustersatz (sat -1 = davor)
+// absolute Reihe a → Reihe im Muster + Mustersatz (sat -1 = davor)
 function rowAt(p, a) {
   const f = p.rep.from - 1, t = p.rep.to - 1, L = t - f + 1, n = p.rep.times;
   if (a < f) return { r: a, sat: -1 };
@@ -138,8 +170,20 @@ function rowAt(p, a) {
   if (n === 0 || k < L * n) return { r: f + (k % L), sat: Math.floor(k / L) };
   return { r: Math.min(p.h - 1, t + 1 + (k - L * n)), sat: n };
 }
-const isWS = p => !p.round && ((p.abs + (p.firstWS ? 1 : 0)) % 2 === 1);
-const chartRowWS = (p, r) => !p.round && ((r + (p.firstWS ? 1 : 0)) % 2 === 1);
+// Projekt endet erst, wenn alle Muster eine feste Anzahl haben und fertig sind
+function projectTotal(pr) {
+  let T = 0;
+  for (const it of pr.layout) {
+    if (it.kind !== 'pat') continue;
+    const p = patById(pr, it.pid); if (!p) continue;
+    T = Math.max(T, totalRows(p));
+  }
+  return T || Infinity;
+}
+// Hin-/Rückreihe gehört zum Projekt (absolute Reihe), im Editor zur Musterreihe
+const wsOfAbs = (pr, i) => !!pr && !pr.round && ((i + (pr.firstWS ? 1 : 0)) % 2 === 1);
+const isWS = pr => wsOfAbs(pr, pr.abs);
+const chartRowWS = (p, r) => wsOfAbs(cur, r);
 const stitchNo = (p, c) => SET.rsArrow === '→' ? c + 1 : p.w - c;
 // Maschenzahl-Änderung je Symbol: Abnahmen −, Zunahmen +
 const DELTA = { k2tog: -1, ssk: -1, p2tog: -1, ssp: -1, cdd: -2, p3tog: -2, yo: 1, m1: 1, m1p: 1 };
@@ -166,11 +210,10 @@ function spanDelta(p, key) {
   return def ? (+def.delta || 0) : 0;
 }
 
-/* Rand-Maske: Maschenzahl folgt den Ab- und Zunahmen, immer am Rand.
+/* Rand-Maske je Muster: Maschenzahl folgt den Ab- und Zunahmen, immer am Rand DIESES Musters.
    Nach einer Hinreihe ändert sich der rechte Rand, nach einer Rückreihe der linke.
    Abnahme → ab der nächsten Reihe fällt dort eine Masche weg.
-   Zunahme (Umschlag O, Zunahme Y) → ab der nächsten Reihe kommt dort eine Masche dazu,
-   notfalls auch über den gezeichneten Rand hinaus.
+   Zunahme (Umschlag O, Zunahme Y) → ab der nächsten Reihe kommt dort eine Masche dazu.
    L[i] / R[i] > 0: so viele Maschen am Rand weg; < 0: so viele zusätzlich außerhalb. */
 const MAXEXT = 200;
 // Umschläge zwischen den Linien: p.ins["r,c"] = Umschlag auf der Linie links von Kästchen c (c = 0..w)
@@ -179,7 +222,6 @@ function insByRow(p) {
   for (const k in p.ins || {}) { const [r, c] = k.split(',').map(Number); (m[r] = m[r] || []).push(c); }
   return m;
 }
-// Allgemein über eine Folge von Reihen i = 0..n-1 (rowOf: Diagrammreihe, wsOf: Rückreihe?)
 function edgeMaskSeq(p, n, rowOf, wsOf) {
   const L = new Array(n).fill(0), R = new Array(n).fill(0), ins = insByRow(p);
   let extL = 0, extR = 0;
@@ -193,19 +235,14 @@ function edgeMaskSeq(p, n, rowOf, wsOf) {
     for (const c of ins[r] || []) if (c >= Math.max(0, L[i]) && c <= Math.min(p.w, p.w - R[i])) net++;
     let l = L[i], rr = R[i];
     const ws = wsOf(i);
-    for (; net < 0; net++) {                 // Abnahme → Rand weg
-      if (p.w - l - rr <= 1) break;
-      if (ws) l++; else rr++;
-    }
-    for (; net > 0; net--) {                 // Zunahme → Rand dazu
-      if (ws) { if (l > -MAXEXT) l--; } else { if (rr > -MAXEXT) rr--; }
-    }
+    for (; net < 0; net++) { if (p.w - l - rr <= 1) break; if (ws) l++; else rr++; }
+    for (; net > 0; net--) { if (ws) { if (l > -MAXEXT) l--; } else { if (rr > -MAXEXT) rr--; } }
     L[i + 1] = l; R[i + 1] = rr;
     extL = Math.max(extL, -l); extR = Math.max(extR, -rr);
   }
   return { L, R, extL, extR };
 }
-// Editor: nur das gezeichnete Diagramm
+// Editor: nur das gezeichnete Muster
 const edgeMask = p => edgeMaskSeq(p, p.h, r => r, r => chartRowWS(p, r));
 // Strick-Modus: über alle gestrickten Reihen hinweg, auch über Mustersätze hinaus
 const absCache = new WeakMap();
@@ -213,24 +250,51 @@ function absMask(p, n) {
   let m = absCache.get(p);
   if (!m || m.n < n) {
     const N = Math.max(n, m ? m.n * 2 : 0, 64);
-    m = edgeMaskSeq(p, N, i => rowAt(p, i).r, i => !p.round && ((i + (p.firstWS ? 1 : 0)) % 2 === 1));
+    m = edgeMaskSeq(p, N, i => rowAt(p, i).r, i => wsOfAbs(cur, i));
     m.n = N; absCache.set(p, m);
   }
   return m;
 }
-const invalidateMask = p => absCache.delete(p);
-// i = Index in der Maske, r = Diagrammreihe (im Editor gleich)
+const invalidateMasks = pr => pr && pr.patterns.forEach(p => absCache.delete(p));
 const masked = (m, p, i, c) => c < m.L[i] || c >= p.w - m.R[i];
 function stitchCount(p, m, i, r = i) {
   let n = 0;
   for (let c = m.L[i]; c < p.w - m.R[i]; c++) if (c < 0 || c >= p.w || p.sym[r][c] !== 'ns') n++;
   return n;
 }
-// Zugenommene Masche außerhalb des Diagramms: wie die Randmasche daneben (V oder Ω)
+// Zugenommene Masche außerhalb des Musters: wie die Randmasche daneben (V oder Ω)
 function extSym(p, r, c) {
   const s = p.sym[r][c < 0 ? 0 : p.w - 1];
   return s === 'p' || s === 'k' ? s : 'k';
 }
+
+/* Anordnung im Strick-Modus: Muster und Zwischenmaschen nebeneinander (globale Spalten).
+   Jedes Muster bekommt Platz für seine Breite plus zugenommene Maschen links/rechts. */
+function knitLayout(pr, n) {
+  const segs = []; let x = 0;
+  for (const it of pr.layout) {
+    if (it.kind === 'plain') { segs.push({ it, start: x, x0: x, end: x + it.n }); x += it.n; continue; }
+    const p = patById(pr, it.pid); if (!p) continue;
+    const m = absMask(p, n), start = x;
+    x += m.extL; const x0 = x; x += p.w + m.extR;
+    segs.push({ it, p, m, start, x0, end: x });
+  }
+  return { segs, total: x };
+}
+// echte Maschen einer Reihe, von links nach rechts (globale Spalten)
+function rowStitchCols(lay, d) {
+  const cols = [];
+  for (const s of lay.segs) {
+    if (!s.p) { for (let k = 0; k < s.it.n; k++) cols.push(s.start + k); continue; }
+    const r = rowAt(s.p, d).r, L = s.m.L[d], R = s.m.R[d];
+    for (let c = L; c < s.p.w - R; c++) {
+      if (c >= 0 && c < s.p.w && s.p.sym[r][c] === 'ns') continue;
+      cols.push(s.x0 + c);
+    }
+  }
+  return cols;
+}
+const plainName = it => `${it.n} M ${it.s === 'p' ? 'links' : 'rechts'}`;
 
 function clearCableAt(p, r, c) {
   const s = p.sym[r][c];
@@ -251,7 +315,7 @@ function placeCable(p, r, c, def) {
   for (let i = 1; i < def.w; i++) p.sym[r][c + i] = 'cov';
   return true;
 }
-function resizeProject(p, W, H) {
+function resizePattern(p, W, H) {
   const sym = grid(H, W, 'k'), col = grid(H, W, -1), cab = {};
   for (let r = 0; r < Math.min(H, p.h); r++)
     for (let c = 0; c < Math.min(W, p.w); c++) { sym[r][c] = p.sym[r][c]; col[r][c] = p.col[r][c]; }
@@ -290,12 +354,12 @@ function drawGlyph(ctx, key, x, y, cs, color) {
     case 'Y': path([[.28, .25], [.5, .5], [.72, .25]]); path([[.5, .5], [.5, .78]]); break;
     case 'O': ctx.beginPath(); ctx.arc(x + .5 * gs, y + .5 * gs, .22 * gs, 0, Math.PI * 2); ctx.stroke(); break;
     default:
-      ctx.font = `${Math.round(gs * .64)}px -apple-system, "Segoe UI", system-ui, sans-serif`;
+      ctx.font = `${Math.round(gs * .64)}px ${FONT}`;
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillText(S.g, x + gs / 2, y + gs * .54);
   }
   if (S.mk) {
-    ctx.font = `bold ${Math.round(cs * .4)}px -apple-system, "Segoe UI", system-ui, sans-serif`;
+    ctx.font = `bold ${Math.round(cs * .4)}px ${FONT}`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText('Ω', x + cs * .77, y + cs * .75);
   }
@@ -335,7 +399,7 @@ function drawCustom(ctx, x, y, cs, def, w, bg, color, showSym) {
   if (showSym && cs >= 6) {
     ctx.strokeStyle = color; ctx.fillStyle = color;
     ctx.lineWidth = Math.max(1.6, cs * .13); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    const L = x + cs * .12, R = x + W - cs * .12, T = y + cs * .2, B = y + cs * .8, M = x + W / 2, Y = y + cs / 2;
+    const L = x + cs * .12, R = x + W - cs * .12, T = y + cs * .2, B = y + cs * .8, M = x + W / 2;
     const path = (pts, fill) => { ctx.beginPath(); pts.forEach(([a, b], i) => i ? ctx.lineTo(a, b) : ctx.moveTo(a, b)); if (fill) { ctx.closePath(); ctx.fill(); } else ctx.stroke(); };
     switch (def ? def.kind : '?') {
       case 'up': path([[L, B], [R, T]]); break;
@@ -348,7 +412,7 @@ function drawCustom(ctx, x, y, cs, def, w, bg, color, showSym) {
       case 'triRb': path([[x + 1.5, y + cs - 1.5], [x + W - 1.5, y + cs - 1.5], [x + W - 1.5, y + cs * .18]], true); break;
       case 'triLb': path([[x + W - 1.5, y + cs - 1.5], [x + 1.5, y + cs - 1.5], [x + 1.5, y + cs * .18]], true); break;
       default:
-        ctx.font = `bold ${Math.round(cs * .62)}px -apple-system, "Segoe UI", system-ui, sans-serif`;
+        ctx.font = `bold ${Math.round(cs * .62)}px ${FONT}`;
         ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         ctx.fillText(def ? (def.ch || '?') : '?', x + W / 2, y + cs * .54);
     }
@@ -374,6 +438,31 @@ function cellBg(p, r, c, view) {
   const ci = p.col[r][c];
   return view !== 'sym' && ci >= 0 && p.palette[ci] ? p.palette[ci] : '#ffffff';
 }
+// weggefallene Randmaschen: grau schraffiert
+function drawHatch(ctx, x, y, w, cs) {
+  ctx.fillStyle = '#cfc7be'; ctx.fillRect(x, y, w, cs);
+  ctx.save(); ctx.beginPath(); ctx.rect(x, y, w, cs); ctx.clip();
+  ctx.strokeStyle = 'rgba(45,38,32,.25)'; ctx.lineWidth = 1; ctx.beginPath();
+  for (let k = -cs; k < w + cs; k += Math.max(5, cs / 3)) { ctx.moveTo(x + k, y + cs); ctx.lineTo(x + k + cs, y); }
+  ctx.stroke(); ctx.restore();
+  ctx.strokeStyle = 'rgba(45,38,32,.22)'; ctx.lineWidth = 1; ctx.strokeRect(x + .5, y + .5, w - 1, cs - 1);
+}
+// zugenommene Masche außerhalb des Musters: hellgrün
+function drawExtCell(ctx, x, y, cs, key, view) {
+  ctx.fillStyle = '#e6f2dc'; ctx.fillRect(x, y, cs, cs);
+  ctx.strokeStyle = 'rgba(45,38,32,.3)'; ctx.lineWidth = 1; ctx.strokeRect(Math.round(x) + .5, Math.round(y) + .5, cs - 1, cs - 1);
+  if (view !== 'col') drawGlyph(ctx, key, x, y, cs, '#2d2620');
+}
+// Umschlag auf der Linie zwischen zwei Maschen
+function drawIns(ctx, x, ym, cs) {
+  ctx.beginPath(); ctx.arc(x, ym, Math.max(3, cs * .27), 0, Math.PI * 2);
+  ctx.fillStyle = '#fff'; ctx.fill();
+  ctx.lineWidth = Math.max(1.4, cs * .08); ctx.strokeStyle = '#2d2620'; ctx.stroke();
+}
+function pill(ctx, x, y, h, color) {
+  ctx.fillStyle = color; ctx.beginPath();
+  ctx.roundRect ? ctx.roundRect(x, y, h.w, h.h, 6) : ctx.rect(x, y, h.w, h.h); ctx.fill();
+}
 function glyphCanvas(key, size = 30, cable = null) {
   const cv = document.createElement('canvas');
   const d = DPR();
@@ -396,8 +485,61 @@ function glyphCanvas(key, size = 30, cable = null) {
   }
   return cv;
 }
+// kleine Vorschau eines Musters (Farben/Struktur)
+function patThumb(cv, p) {
+  const ctx = cv.getContext('2d'), S = cv.width, cs = Math.min(S / p.w, S / p.h);
+  const ox = (S - p.w * cs) / 2, oy = (S - p.h * cs) / 2;
+  ctx.clearRect(0, 0, S, S);
+  for (let r = 0; r < p.h; r++) for (let c = 0; c < p.w; c++) {
+    const s = p.sym[r][c];
+    let f = cellBg(p, r, c, 'both');
+    if (f === '#ffffff') f = s === 'p' ? '#e3d8cb' : (s === 'cable' || s === 'cov') ? '#c9a27e' : '#fffdf9';
+    ctx.fillStyle = f; ctx.fillRect(ox + c * cs, oy + (p.h - 1 - r) * cs, Math.ceil(cs), Math.ceil(cs));
+  }
+}
+// Vorschau der ganzen Anordnung (Muster nebeneinander, nach oben wiederholt)
+function layoutThumb(cv, pr, { labels = false, maxCell = 10 } = {}) {
+  const ctx = cv.getContext('2d');
+  const items = pr.layout.map(it => it.kind === 'plain' ? { it, w: it.n } : { it, p: patById(pr, it.pid), w: (patById(pr, it.pid) || { w: 0 }).w }).filter(s => s.w);
+  const total = items.reduce((a, s) => a + s.w, 0);
+  const hMax = Math.max(8, ...items.filter(s => s.p).map(s => s.p.h));
+  const d = DPR();
+  const W = cv.parentElement && labels ? Math.max(cv.parentElement.clientWidth - 16, 200) : cv.width;
+  const cs = labels ? clamp(Math.floor(W / Math.max(total, 1)), 3, maxCell) : Math.min(cv.width / Math.max(total, 1), cv.height / hMax);
+  const top = labels ? 18 : 0;
+  if (labels) {
+    cv.width = Math.max(total * cs, 10) * d; cv.height = (hMax * cs + top) * d;
+    cv.style.width = Math.max(total * cs, 10) + 'px'; cv.style.height = (hMax * cs + top) + 'px';
+    ctx.setTransform(d, 0, 0, d, 0, 0);
+  }
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  if (!total) return;
+  const ox = labels ? 0 : (cv.width - total * cs) / 2, oy = labels ? top : (cv.height - hMax * cs) / 2;
+  let x = 0;
+  for (const s of items) {
+    for (let i = 0; i < hMax; i++) for (let c = 0; c < s.w; c++) {
+      let f;
+      if (!s.p) f = s.it.s === 'p' ? '#e3d8cb' : '#fffdf9';
+      else {
+        const r = rowAt(s.p, i).r, sy = s.p.sym[r][c];
+        f = cellBg(s.p, r, c, 'both');
+        if (f === '#ffffff') f = sy === 'p' ? '#e3d8cb' : (sy === 'cable' || sy === 'cov') ? '#c9a27e' : '#fffdf9';
+      }
+      ctx.fillStyle = f; ctx.fillRect(ox + (x + c) * cs, oy + (hMax - 1 - i) * cs, Math.ceil(cs), Math.ceil(cs));
+    }
+    if (labels) {
+      ctx.strokeStyle = '#2d2620'; ctx.lineWidth = 1; ctx.strokeRect(ox + x * cs + .5, oy + .5, s.w * cs - 1, hMax * cs - 1);
+      const name = s.p ? s.p.name : `${s.it.n}${s.it.s === 'p' ? ' li' : ' re'}`;
+      ctx.fillStyle = '#2d2620'; ctx.font = `11px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      const maxW = s.w * cs - 2;
+      let t = name; while (t.length > 1 && ctx.measureText(t).width > maxW) t = t.slice(0, -1);
+      if (maxW > 8) ctx.fillText(t, ox + (x + s.w / 2) * cs, 9);
+    }
+    x += s.w;
+  }
+}
 
-/* ---------- Diagramm-Ansicht (Editor + Strick-Modus) ---------- */
+/* ---------- Ansichten: Grundgerüst (Größe, Zoom, Touch) ---------- */
 const imgCache = { src: null, el: null };
 function getImg(p, onload) {
   if (!p.img) return null;
@@ -408,76 +550,28 @@ function getImg(p, onload) {
   return imgCache.el.complete && imgCache.el.naturalWidth ? imgCache.el : null;
 }
 
-class ChartView {
-  constructor(mode, wrap, cv) {
-    this.mode = mode; this.wrap = wrap; this.cv = cv;
+class ViewBase {
+  constructor(wrap, cv, isEdit) {
+    this.wrap = wrap; this.cv = cv; this.isEdit = isEdit;
     this.ctx = cv.getContext('2d');
     this.M = { l: 32, r: 32, t: 8, b: 24 };
     this.W = 0; this.H = 0; this.raf = 0;
     new ResizeObserver(() => this.resize()).observe(wrap);
     this.pointers();
   }
-  get p() { return cur; }
-  get v() { return this.mode === 'knit' ? this.p.vk : this.p.ve; }
-  set v(x) { if (this.mode === 'knit') this.p.vk = x; else this.p.ve = x; }
   resize() {
     const r = this.wrap.getBoundingClientRect();
     if (!r.width || !r.height) return;
     const d = DPR();
-    // Breite deutlich geändert (iPad gedreht, anderes Gerät) → neu einpassen
-    const changed = this.W && Math.abs(r.width - this.W) > 40;
+    const changed = this.W && Math.abs(r.width - this.W) > 40; // iPad gedreht → neu einpassen
     this.W = r.width; this.H = r.height;
     this.cv.width = Math.round(r.width * d); this.cv.height = Math.round(r.height * d);
-    if (this.p && (!this.v || changed || !this.v.w0 || Math.abs(this.v.w0 - r.width) > 40)) this.fit();
+    if (this.ok() && (!this.v || changed || !this.v.w0 || Math.abs(this.v.w0 - r.width) > 40)) this.fit();
     this.drawNow();
   }
   get cw() { return this.W - this.M.l - this.M.r; }
   get ch() { return this.H - this.M.t - this.M.b; }
-  // Editor: Anzeigereihe = Diagrammreihe. Strick-Modus: Anzeigereihe = absolute Reihe (endlos nach oben).
-  get knit() { return this.mode === 'knit'; }
-  get top() { return this.knit ? 0 : this.p.h - 1; }
-  get dMax() {
-    if (!this.knit) return this.p.h - 1;
-    const T = totalRows(this.p);
-    return isFinite(T) ? T - 1 : this.p.abs + 500;
-  }
-  chartRow(d) { return this.knit ? rowAt(this.p, d).r : d; }
-  rowY(d) { return this.M.t + this.v.oy + (this.top - d) * this.v.cs; }
   colX(c) { return this.M.l + this.v.ox + c * this.v.cs; }
-  cellAt(sx, sy) {
-    const p = this.p, { cs, ox, oy } = this.v;
-    if (sx < this.M.l || sx > this.W - this.M.r || sy < this.M.t || sy > this.H - this.M.b) return null;
-    const c = Math.floor((sx - this.M.l - ox) / cs);
-    const r = this.top - Math.floor((sy - this.M.t - oy) / cs);
-    // Strick-Modus: auch zugenommene Maschen außerhalb des Diagramms antippbar
-    const lo = this.knit && this.mask ? -this.mask.extL : 0, hi = this.knit && this.mask ? p.w - 1 + this.mask.extR : p.w - 1;
-    // bx = nächste senkrechte Linie (für Umschläge zwischen den Maschen)
-    const bx = Math.round((sx - this.M.l - ox) / cs), nearLine = Math.abs((sx - this.M.l - ox) / cs - bx) < 0.3;
-    return (c >= lo && c <= hi && r >= 0 && r <= this.dMax) ? { r, c, bx, nearLine } : null;
-  }
-  fit() {
-    const p = this.p; if (!p || !this.W) return;
-    // Breite inkl. zugenommener Maschen außerhalb (im Strick-Modus rund um die aktuelle Reihe)
-    const m = this.knit ? absMask(p, p.abs + 60) : edgeMask(p);
-    let eL = 0, eR = 0;
-    const a = this.knit ? Math.max(0, p.abs - 2) : 0, b = this.knit ? p.abs + 6 : p.h - 1;
-    for (let i = a; i <= b && i < m.L.length; i++) { eL = Math.max(eL, -m.L[i]); eR = Math.max(eR, -m.R[i]); }
-    const W = p.w + eL + eR;
-    if (this.mode === 'knit') {
-      const cs = clamp(Math.floor(this.cw / W), 14, 46);
-      this.v = { cs, ox: Math.max(0, (this.cw - W * cs) / 2) + eL * cs, oy: 0, w0: this.W };
-      this.placeRow(p.abs, this.H * 0.62);
-    } else {
-      const cs = clamp(Math.floor(Math.min(this.cw / W, this.ch / p.h)), 6, 40);
-      this.v = { cs, ox: Math.max(0, (this.cw - W * cs) / 2) + eL * cs, oy: Math.max(0, (this.ch - p.h * cs) / 2), w0: this.W };
-    }
-    this.extKey = eL + ',' + eR;
-  }
-  // aktive Reihe an eine bestimmte Bildschirmhöhe legen (Mitte der Reihe = sy)
-  placeRow(d, sy) {
-    const v = this.v;
-    v.oy = sy - v.cs / 2 - this.M.t - (this.top - d) * v.cs;
-  }
   zoomBy(f, cx = this.M.l + this.cw / 2, cy = this.M.t + this.ch / 2) {
     const v = this.v, cs = clamp(v.cs * f, 5, 90);
     const px = (cx - this.M.l - v.ox) / v.cs, py = (cy - this.M.t - v.oy) / v.cs;
@@ -485,197 +579,18 @@ class ChartView {
     this.draw(); saveSoon();
   }
   draw() { if (!this.raf) this.raf = requestAnimationFrame(() => { this.raf = 0; this.drawNow(); }); }
-  drawNow() {
-    const p = this.p; if (!p || !this.W || !this.v) return;
-    const ctx = this.ctx, d = DPR(), M = this.M, { cs, ox, oy } = this.v;
-    const knit = this.mode === 'knit';
-    const view = knit ? p.view : 'both';
-    const active = knit ? p.abs : -1;
-    const ws = knit && isWS(p);
-    ctx.setTransform(d, 0, 0, d, 0, 0);
-    ctx.fillStyle = '#f6f1ea'; ctx.fillRect(0, 0, this.W, this.H);
-
-    const top = this.top, dMax = this.dMax;
-    const c0 = clamp(Math.floor(-ox / cs), 0, p.w - 1), c1 = clamp(Math.floor((this.cw - ox) / cs), 0, p.w - 1);
-    // sichtbare Anzeigereihen (dHi oben, dLo unten)
-    const dHi = clamp(top - Math.floor(-oy / cs), 0, dMax), dLo = clamp(top - Math.floor((this.ch - oy) / cs), 0, dMax);
-    const gx = this.colX(0), gy = this.rowY(dMax), gw = p.w * cs, gh = this.rowY(0) + cs - gy;
-    // Maske je Anzeigereihe dd (Editor: Diagrammreihe, Strick-Modus: absolute Reihe)
-    const mask = this.mask = knit ? absMask(p, dHi + 2) : edgeMask(p);
-    const eL = mask.extL, eR = mask.extR;               // zugenommene Maschen außerhalb
-    const fx = this.colX(-eL), fw = (p.w + eL + eR) * cs; // ganze Breite inkl. Zunahmen
-    const ec0 = clamp(Math.floor(-ox / cs), -eL, p.w - 1 + eR), ec1 = clamp(Math.floor((this.cw - ox) / cs), -eL, p.w - 1 + eR);
-
-    ctx.save();
-    ctx.beginPath(); ctx.rect(M.l, M.t, this.cw, this.ch); ctx.clip();
-
-    // Zellen
-    const cables = [];
-    for (let dd = dLo; dd <= dHi; dd++) {
-      const r = this.chartRow(dd), y = this.rowY(dd);
-      const wsRow = ws && dd === active;
-      for (let c = c0; c <= c1; c++) {
-        const s = p.sym[r][c];
-        if (s === 'cov') continue;
-        if (masked(mask, p, dd, c)) continue;
-        // Zopf, der links außerhalb beginnt, trotzdem zeichnen
-        const x = this.colX(c);
-        const bg = cellBg(p, r, c, view);
-        if (s === 'cable') { cables.push([x, y, p.cab[r + ',' + c], bg]); continue; }
-        ctx.fillStyle = bg; ctx.fillRect(x, y, cs, cs);
-        if (view !== 'col' && s !== 'ns') drawGlyph(ctx, wsRow ? SYM[s].ws : s, x, y, cs, inkFor(bg));
-      }
-      // Zöpfe, deren Anfang links vom sichtbaren Bereich liegt
-      if (p.sym[r][c0] === 'cov') {
-        let cc = c0; while (cc > 0 && p.sym[r][cc] === 'cov') cc--;
-        if (p.sym[r][cc] === 'cable') cables.push([this.colX(cc), y, p.cab[r + ',' + cc], cellBg(p, r, cc, view)]);
-      }
-      // Durch Zunahme dazugekommene Maschen außerhalb des Diagramms (hellgrün)
-      for (let c = ec0; c <= ec1; c++) {
-        if ((c >= 0 && c < p.w) || masked(mask, p, dd, c)) continue;
-        const x = this.colX(c), s = extSym(p, r, c);
-        ctx.fillStyle = '#e6f2dc'; ctx.fillRect(x, y, cs, cs);
-        ctx.strokeStyle = 'rgba(45,38,32,.3)'; ctx.lineWidth = 1; ctx.strokeRect(Math.round(x) + .5, Math.round(y) + .5, cs - 1, cs - 1);
-        if (view !== 'col') drawGlyph(ctx, wsRow ? SYM[s].ws : s, x, y, cs, '#2d2620');
-      }
-    }
-    // Vorlagenbild (nur Editor)
-    if (!knit) {
-      const img = getImg(p, () => this.draw());
-      if (img) {
-        const cr = p.crop, iw = img.naturalWidth, ih = img.naturalHeight;
-        const sx = iw * cr.l / 100, sy = ih * cr.t / 100;
-        const sw = Math.max(1, iw * (1 - (cr.l + cr.r) / 100)), sh = Math.max(1, ih * (1 - (cr.t + cr.b) / 100));
-        ctx.globalAlpha = p.imgOp; ctx.drawImage(img, sx, sy, sw, sh, gx, gy, gw, gh); ctx.globalAlpha = 1;
-      }
-    }
-    // Rasterlinien
-    ctx.beginPath();
-    for (let c = c0; c <= c1 + 1; c++) { const x = Math.round(this.colX(c)) + .5; ctx.moveTo(x, gy); ctx.lineTo(x, gy + gh); }
-    for (let dd = dLo - 1; dd <= dHi; dd++) { const y = Math.round(this.rowY(dd)) + .5; ctx.moveTo(gx, y); ctx.lineTo(gx + gw, y); }
-    ctx.strokeStyle = 'rgba(45,38,32,.22)'; ctx.lineWidth = 1; ctx.stroke();
-    // 10er-Linien (Maschen); im Editor auch 10er-Reihen
-    ctx.beginPath();
-    for (let c = c0; c <= c1 + 1; c++) if (c % 10 === 0) { const x = Math.round(this.colX(c)) + .5; ctx.moveTo(x, gy); ctx.lineTo(x, gy + gh); }
-    if (!knit) for (let r = 0; r <= p.h; r += 10) { const y = Math.round(this.rowY(r - 1)) + .5; ctx.moveTo(gx, y); ctx.lineTo(gx + gw, y); }
-    ctx.strokeStyle = 'rgba(45,38,32,.5)'; ctx.stroke();
-    // Strick-Modus: kräftige Linie, wo ein neuer Mustersatz beginnt
-    if (knit) {
-      ctx.beginPath();
-      for (let dd = Math.max(1, dLo); dd <= dHi + 1; dd++) {
-        if (rowAt(p, dd).r !== rowAt(p, dd - 1).r + 1) { const y = Math.round(this.rowY(dd - 1)) + .5; ctx.moveTo(fx - 6, y); ctx.lineTo(fx + fw + 6, y); }
-      }
-      ctx.strokeStyle = '#2d6a8a'; ctx.lineWidth = 2.5; ctx.setLineDash([8, 5]); ctx.stroke(); ctx.setLineDash([]); ctx.lineWidth = 1;
-    }
-    // Zöpfe
-    for (const [x, y, c, bg] of cables) if (c) drawSpan(ctx, x, y, cs, c, bg, inkFor(bg), view !== 'col');
-    // Durch Abnahme weggefallene Randmaschen: grau schraffiert
-    for (let dd = dLo; dd <= dHi; dd++) {
-      const r = this.chartRow(dd), y = this.rowY(dd);
-      if (!mask.L[dd] && !mask.R[dd]) continue;
-      for (const [a, b] of [[0, mask.L[dd]], [p.w - mask.R[dd], p.w]]) {
-        if (a >= b) continue;
-        const x = this.colX(a), w = (b - a) * cs;
-        ctx.fillStyle = '#cfc7be'; ctx.fillRect(x, y, w, cs);
-        ctx.save(); ctx.beginPath(); ctx.rect(x, y, w, cs); ctx.clip();
-        ctx.strokeStyle = 'rgba(45,38,32,.25)'; ctx.lineWidth = 1; ctx.beginPath();
-        for (let k = -cs; k < w + cs; k += Math.max(5, cs / 3)) { ctx.moveTo(x + k, y + cs); ctx.lineTo(x + k + cs, y); }
-        ctx.stroke(); ctx.restore();
-        ctx.strokeStyle = 'rgba(45,38,32,.22)'; ctx.strokeRect(x + .5, y + .5, w - 1, cs - 1);
-      }
-    }
-    // Rahmen
-    ctx.strokeStyle = '#2d2620'; ctx.lineWidth = 1.5; ctx.strokeRect(gx, gy, gw, gh);
-    // Umschläge (O) sitzen auf der Linie zwischen zwei Maschen
-    const insR = insByRow(p);
-    for (let dd = dLo; dd <= dHi; dd++) {
-      const r = this.chartRow(dd), list = insR[r];
-      if (!list) continue;
-      const y = this.rowY(dd) + cs / 2, rad = Math.max(3, cs * .27);
-      for (const c of list) {
-        const x = this.colX(c);
-        ctx.beginPath(); ctx.arc(x, y, rad, 0, Math.PI * 2);
-        ctx.fillStyle = '#fff'; ctx.fill();
-        ctx.lineWidth = Math.max(1.4, cs * .08); ctx.strokeStyle = '#2d2620'; ctx.stroke();
-      }
-    }
-
-    // Blass machen: fertig = stark, kommend = leicht
-    if (knit) {
-      const ay = this.rowY(active);
-      ctx.fillStyle = 'rgba(246,241,234,.5)'; ctx.fillRect(fx - 2 - cs / 2, gy - 2, fw + 4 + cs, ay - gy + 2);
-      ctx.fillStyle = 'rgba(246,241,234,.82)'; ctx.fillRect(fx - 2 - cs / 2, ay + cs, fw + 4 + cs, gy + gh - ay - cs + 2);
-      ctx.lineWidth = 3.5; ctx.strokeStyle = '#e4572e';
-      ctx.strokeRect(fx - 2, ay - 2, fw + 4, cs + 4);
-    }
-    ctx.restore();
-
-    // Ränder mit Reihen- und Maschennummern
-    ctx.fillStyle = '#f6f1ea';
-    ctx.fillRect(0, 0, M.l, this.H); ctx.fillRect(this.W - M.r, 0, M.r, this.H);
-    ctx.fillRect(0, this.H - M.b, this.W, M.b);
-    const step = cs >= 16 ? 1 : cs >= 9 ? 2 : 5;
-    // Reihennummern direkt neben dem Raster
-    const lx = clamp(fx - M.l / 2 - 1, M.l / 2, this.W - M.r / 2), rx = clamp(fx + fw + M.r / 2 + 1, M.l / 2, this.W - M.r / 2);
-    ctx.textBaseline = 'middle';
-    for (let dd = dLo; dd <= dHi; dd++) {
-      const r = this.chartRow(dd), y = this.rowY(dd) + cs / 2;
-      const isA = dd === active;
-      if (!isA && (r + 1) % step !== 0 && r !== 0) continue;
-      if (isA) {
-        ctx.fillStyle = '#e4572e';
-        for (const cx of [lx, rx]) {
-          ctx.beginPath();
-          ctx.roundRect ? ctx.roundRect(cx - M.l / 2 + 1, y - 11, M.l - 3, 22, 6) : ctx.rect(cx - M.l / 2 + 1, y - 11, M.l - 3, 22);
-          ctx.fill();
-        }
-      }
-      ctx.fillStyle = isA ? '#fff' : '#8a7d70';
-      ctx.font = `${isA ? 'bold ' : ''}12px -apple-system, "Segoe UI", system-ui, sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.fillText(r + 1, lx, y);
-      if (knit) ctx.fillText(r + 1, rx, y);
-    }
-    // Editor: rechts die Maschenzahl jeder Reihe (blau)
-    if (!knit) {
-      ctx.font = '11px -apple-system, "Segoe UI", system-ui, sans-serif'; ctx.fillStyle = '#2d6a8a';
-      for (let dd = dLo; dd <= dHi; dd++) {
-        const r = dd, y = this.rowY(dd) + cs / 2;
-        const n = stitchCount(p, mask, r);
-        // Hinweis: im Editor zeigt die Zählung den 1. Mustersatz
-        const changed = r > 0 && n !== stitchCount(p, mask, r - 1);
-        if (!changed && (r + 1) % step !== 0 && r !== 0) continue;
-        ctx.font = `${changed ? 'bold ' : ''}11px -apple-system, "Segoe UI", system-ui, sans-serif`;
-        ctx.fillText(n, rx, y);
-      }
-      ctx.font = '9px -apple-system, "Segoe UI", system-ui, sans-serif';
-      ctx.fillText('M', rx, Math.max(M.t + 6, this.rowY(dMax) - 8));
-    }
-    // Maschennummern direkt unter dem Raster (oder am unteren Rand, wenn es länger ist)
-    const ny = Math.min(gy + gh + 12, this.H - 12);
-    ctx.fillStyle = '#f6f1ea'; ctx.fillRect(M.l, ny - 10, this.cw, 20);
-    ctx.fillStyle = '#8a7d70'; ctx.font = '11px -apple-system, "Segoe UI", system-ui, sans-serif'; ctx.textAlign = 'center';
-    for (let c = c0; c <= c1; c++) {
-      const n = stitchNo(p, c);
-      if (n % step !== 0 && n !== 1) continue;
-      const x = this.colX(c) + cs / 2;
-      if (x < M.l || x > this.W - M.r) continue;
-      ctx.fillText(n, x, ny);
-    }
-  }
-
-  /* --- Touch: 1 Finger = schieben/malen/antippen, 2 Finger = zoomen --- */
+  /* Touch: 1 Finger = schieben/malen/antippen, 2 Finger = zoomen */
   pointers() {
     const cv = this.cv, pts = new Map();
     let g = null;
     const pos = e => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
     cv.addEventListener('pointerdown', e => {
-      if (!this.p) return;
+      if (!this.ok() || !this.v) return;
       cv.setPointerCapture(e.pointerId);
       const q = pos(e); pts.set(e.pointerId, q);
       if (pts.size === 1) {
         g = { type: 'one', sx: q.x, sy: q.y, ox: this.v.ox, oy: this.v.oy, t0: Date.now(), moved: false, paint: false };
-        if (this.mode === 'edit' && editMode !== 'pan') { g.paint = true; Editor.strokeStart(); Editor.paintLine(this, q.x, q.y); }
+        if (this.isEdit && editMode !== 'pan') { g.paint = true; Editor.strokeStart(); Editor.paintLine(this, q.x, q.y); }
       } else if (pts.size === 2) {
         if (g && g.paint) Editor.strokeCancel();
         const [a, b] = [...pts.values()];
@@ -706,7 +621,7 @@ class ChartView {
       pts.delete(e.pointerId);
       if (g && g.type === 'one') {
         if (g.paint) Editor.strokeEnd();
-        else if (!g.moved && Date.now() - g.t0 < 450 && this.mode === 'knit') Knit.tap(this.cellAt(q.x, q.y));
+        else if (!g.moved && Date.now() - g.t0 < 450 && !this.isEdit) Knit.tap(this.hit(q.x, q.y));
       }
       if (pts.size === 0) { g = null; saveSoon(); }
       else if (g && g.type === 'pinch') g = { type: 'none' };
@@ -715,10 +630,274 @@ class ChartView {
     cv.addEventListener('pointercancel', end);
     cv.addEventListener('wheel', e => {
       e.preventDefault();
-      if (!this.p) return;
+      if (!this.ok() || !this.v) return;
       if (e.ctrlKey) { const q = pos(e); this.zoomBy(Math.exp(-e.deltaY * 0.01), q.x, q.y); }
       else { this.v.ox -= e.deltaX; this.v.oy -= e.deltaY; this.draw(); saveSoon(); }
     }, { passive: false });
+  }
+}
+
+/* ---------- Editor-Ansicht: ein Muster ---------- */
+class EditView extends ViewBase {
+  constructor(wrap, cv) { super(wrap, cv, true); }
+  ok() { return !!curPat; }
+  get p() { return curPat; }
+  get v() { return curPat ? curPat.ve : null; }
+  set v(x) { curPat.ve = x; }
+  rowY(r) { return this.M.t + this.v.oy + (this.p.h - 1 - r) * this.v.cs; }
+  cellAt(sx, sy) {
+    const p = this.p, { cs, ox, oy } = this.v;
+    if (sx < this.M.l || sx > this.W - this.M.r || sy < this.M.t || sy > this.H - this.M.b) return null;
+    const c = Math.floor((sx - this.M.l - ox) / cs);
+    const r = p.h - 1 - Math.floor((sy - this.M.t - oy) / cs);
+    const bx = Math.round((sx - this.M.l - ox) / cs), nearLine = Math.abs((sx - this.M.l - ox) / cs - bx) < 0.3;
+    return (c >= 0 && c < p.w && r >= 0 && r < p.h) ? { r, c, bx, nearLine } : null;
+  }
+  fit() {
+    const p = this.p; if (!p || !this.W) return;
+    const m = edgeMask(p), W = p.w + m.extL + m.extR;
+    const cs = clamp(Math.floor(Math.min(this.cw / W, this.ch / p.h)), 6, 40);
+    this.v = { cs, ox: Math.max(0, (this.cw - W * cs) / 2) + m.extL * cs, oy: Math.max(0, (this.ch - p.h * cs) / 2), w0: this.W };
+    this.extKey = m.extL + ',' + m.extR;
+  }
+  drawNow() {
+    const p = this.p; if (!p || !this.W || !this.v) return;
+    const ctx = this.ctx, d = DPR(), M = this.M, { cs, ox, oy } = this.v;
+    ctx.setTransform(d, 0, 0, d, 0, 0);
+    ctx.fillStyle = '#f6f1ea'; ctx.fillRect(0, 0, this.W, this.H);
+    const top = p.h - 1;
+    const c0 = clamp(Math.floor(-ox / cs), 0, p.w - 1), c1 = clamp(Math.floor((this.cw - ox) / cs), 0, p.w - 1);
+    const dHi = clamp(top - Math.floor(-oy / cs), 0, top), dLo = clamp(top - Math.floor((this.ch - oy) / cs), 0, top);
+    const gx = this.colX(0), gy = this.rowY(top), gw = p.w * cs, gh = p.h * cs;
+    const mask = edgeMask(p), eL = mask.extL, eR = mask.extR;
+    const fx = this.colX(-eL), fw = (p.w + eL + eR) * cs;
+    const ec0 = clamp(Math.floor(-ox / cs), -eL, p.w - 1 + eR), ec1 = clamp(Math.floor((this.cw - ox) / cs), -eL, p.w - 1 + eR);
+
+    ctx.save();
+    ctx.beginPath(); ctx.rect(M.l, M.t, this.cw, this.ch); ctx.clip();
+    const spans = [];
+    for (let r = dLo; r <= dHi; r++) {
+      const y = this.rowY(r);
+      for (let c = c0; c <= c1; c++) {
+        const s = p.sym[r][c];
+        if (s === 'cov' || masked(mask, p, r, c)) continue;
+        const x = this.colX(c), bg = cellBg(p, r, c, 'both');
+        if (s === 'cable') { spans.push([x, y, p.cab[r + ',' + c], bg]); continue; }
+        ctx.fillStyle = bg; ctx.fillRect(x, y, cs, cs);
+        if (s !== 'ns') drawGlyph(ctx, s, x, y, cs, inkFor(bg));
+      }
+      if (p.sym[r][c0] === 'cov') {
+        let cc = c0; while (cc > 0 && p.sym[r][cc] === 'cov') cc--;
+        if (p.sym[r][cc] === 'cable') spans.push([this.colX(cc), y, p.cab[r + ',' + cc], cellBg(p, r, cc, 'both')]);
+      }
+      for (let c = ec0; c <= ec1; c++) {
+        if ((c >= 0 && c < p.w) || masked(mask, p, r, c)) continue;
+        drawExtCell(ctx, this.colX(c), y, cs, extSym(p, r, c), 'both');
+      }
+    }
+    // Vorlagenbild
+    const img = getImg(p, () => this.draw());
+    if (img) {
+      const cr = p.crop, iw = img.naturalWidth, ih = img.naturalHeight;
+      const sx = iw * cr.l / 100, sy = ih * cr.t / 100;
+      const sw = Math.max(1, iw * (1 - (cr.l + cr.r) / 100)), sh = Math.max(1, ih * (1 - (cr.t + cr.b) / 100));
+      ctx.globalAlpha = p.imgOp; ctx.drawImage(img, sx, sy, sw, sh, gx, gy, gw, gh); ctx.globalAlpha = 1;
+    }
+    // Rasterlinien
+    ctx.beginPath();
+    for (let c = c0; c <= c1 + 1; c++) { const x = Math.round(this.colX(c)) + .5; ctx.moveTo(x, gy); ctx.lineTo(x, gy + gh); }
+    for (let r = dLo - 1; r <= dHi; r++) { const y = Math.round(this.rowY(r)) + .5; ctx.moveTo(gx, y); ctx.lineTo(gx + gw, y); }
+    ctx.strokeStyle = 'rgba(45,38,32,.22)'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.beginPath();
+    for (let c = c0; c <= c1 + 1; c++) if (c % 10 === 0) { const x = Math.round(this.colX(c)) + .5; ctx.moveTo(x, gy); ctx.lineTo(x, gy + gh); }
+    for (let r = 0; r <= p.h; r += 10) { const y = Math.round(this.rowY(r - 1)) + .5; ctx.moveTo(gx, y); ctx.lineTo(gx + gw, y); }
+    ctx.strokeStyle = 'rgba(45,38,32,.5)'; ctx.stroke();
+    for (const [x, y, c, bg] of spans) if (c) drawSpan(ctx, x, y, cs, c, bg, inkFor(bg), true);
+    for (let r = dLo; r <= dHi; r++) {
+      const y = this.rowY(r);
+      if (mask.L[r] > 0) drawHatch(ctx, this.colX(0), y, mask.L[r] * cs, cs);
+      if (mask.R[r] > 0) drawHatch(ctx, this.colX(p.w - mask.R[r]), y, mask.R[r] * cs, cs);
+    }
+    ctx.strokeStyle = '#2d2620'; ctx.lineWidth = 1.5; ctx.strokeRect(gx, gy, gw, gh);
+    const insR = insByRow(p);
+    for (let r = dLo; r <= dHi; r++) for (const c of insR[r] || []) drawIns(ctx, this.colX(c), this.rowY(r) + cs / 2, cs);
+    ctx.restore();
+
+    // Ränder: links Reihennummer, rechts Maschenzahl (blau), unten Maschennummer
+    ctx.fillStyle = '#f6f1ea';
+    ctx.fillRect(0, 0, M.l, this.H); ctx.fillRect(this.W - M.r, 0, M.r, this.H); ctx.fillRect(0, this.H - M.b, this.W, M.b);
+    const step = cs >= 16 ? 1 : cs >= 9 ? 2 : 5;
+    const lx = clamp(fx - M.l / 2 - 1, M.l / 2, this.W - M.r / 2), rx = clamp(fx + fw + M.r / 2 + 1, M.l / 2, this.W - M.r / 2);
+    ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
+    for (let r = dLo; r <= dHi; r++) {
+      const y = this.rowY(r) + cs / 2;
+      if ((r + 1) % step === 0 || r === 0) { ctx.fillStyle = '#8a7d70'; ctx.font = `12px ${FONT}`; ctx.fillText(r + 1, lx, y); }
+      const n = stitchCount(p, mask, r), changed = r > 0 && n !== stitchCount(p, mask, r - 1);
+      if (!changed && (r + 1) % step !== 0 && r !== 0) continue;
+      ctx.fillStyle = '#2d6a8a'; ctx.font = `${changed ? 'bold ' : ''}11px ${FONT}`; ctx.fillText(n, rx, y);
+    }
+    ctx.fillStyle = '#2d6a8a'; ctx.font = `9px ${FONT}`; ctx.fillText('M', rx, Math.max(M.t + 6, gy - 8));
+    const ny = Math.min(gy + gh + 12, this.H - 12);
+    ctx.fillStyle = '#f6f1ea'; ctx.fillRect(M.l, ny - 10, this.cw, 20);
+    ctx.fillStyle = '#8a7d70'; ctx.font = `11px ${FONT}`;
+    for (let c = c0; c <= c1; c++) {
+      const n = stitchNo(p, c);
+      if (n % step !== 0 && n !== 1) continue;
+      const x = this.colX(c) + cs / 2;
+      if (x >= M.l && x <= this.W - M.r) ctx.fillText(n, x, ny);
+    }
+  }
+}
+
+/* ---------- Strick-Ansicht: alle Muster nebeneinander, endlos nach oben ---------- */
+class KnitView extends ViewBase {
+  constructor(wrap, cv) { super(wrap, cv, false); }
+  ok() { return !!cur && screenNow === 'knit'; }
+  get v() { return cur ? cur.vk : null; }
+  set v(x) { cur.vk = x; }
+  // Anzeigereihe = absolute Reihe d (0 = erste Reihe, wächst nach oben)
+  rowY(d) { return this.M.t + this.v.oy - d * this.v.cs; }
+  get dMax() { const T = projectTotal(cur); return isFinite(T) ? T - 1 : cur.abs + 500; }
+  fit() {
+    const pr = cur; if (!pr || !this.W) return;
+    const lay = knitLayout(pr, pr.abs + 60), W = Math.max(lay.total, 1);
+    const cs = clamp(Math.floor(this.cw / W), 12, 46);
+    this.v = { cs, ox: Math.max(0, (this.cw - W * cs) / 2), oy: 0, w0: this.W };
+    this.placeRow(pr.abs, this.H * 0.62);
+  }
+  placeRow(d, sy) { const v = this.v; v.oy = sy - v.cs / 2 - this.M.t + d * v.cs; }
+  hit(sx, sy) {
+    if (!this.v || !this.lay) return null;
+    const { cs, ox, oy } = this.v;
+    if (sx < this.M.l || sx > this.W - this.M.r || sy < this.M.t || sy > this.H - this.M.b) return null;
+    const d = Math.ceil((this.M.t + oy - sy) / cs);
+    const fx = (sx - this.M.l - ox) / cs, gc = Math.floor(fx), bx = Math.round(fx);
+    if (d < 0 || d > this.dMax || gc < 0 || gc >= this.lay.total) return null;
+    return { d, gc, bx, nearLine: Math.abs(fx - bx) < 0.3 };
+  }
+  drawNow() {
+    const pr = cur; if (!pr || !this.W || !this.v) return;
+    const ctx = this.ctx, dpr = DPR(), M = this.M, { cs, ox, oy } = this.v;
+    const view = pr.view, active = pr.abs, ws = isWS(pr), dMax = this.dMax;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#f6f1ea'; ctx.fillRect(0, 0, this.W, this.H);
+    const dHi = clamp(Math.floor(oy / cs) + 1, 0, dMax), dLo = clamp(Math.ceil((oy - this.ch) / cs) - 1, 0, dMax);
+    const lay = this.lay = knitLayout(pr, Math.max(dHi, active) + 3);
+    const total = lay.total;
+    if (!total) return;
+    const gc0 = clamp(Math.floor(-ox / cs), 0, total - 1), gc1 = clamp(Math.floor((this.cw - ox) / cs), 0, total - 1);
+    const fx = this.colX(0), fw = total * cs, gTop = this.rowY(dMax), gBot = this.rowY(0) + cs;
+
+    ctx.save();
+    ctx.beginPath(); ctx.rect(M.l, M.t, this.cw, this.ch); ctx.clip();
+    // Zellen
+    const spans = [];
+    for (let dd = dLo; dd <= dHi; dd++) {
+      const y = this.rowY(dd), wsRow = ws && dd === active;
+      for (const sg of lay.segs) {
+        if (sg.end <= gc0 || sg.start > gc1) continue;
+        const a = Math.max(sg.start, gc0), b = Math.min(sg.end - 1, gc1);
+        if (!sg.p) {                                    // Zwischenmaschen
+          for (let gc = a; gc <= b; gc++) {
+            const x = this.colX(gc);
+            ctx.fillStyle = '#ffffff'; ctx.fillRect(x, y, cs, cs);
+            if (view !== 'col') drawGlyph(ctx, wsRow ? SYM[sg.it.s].ws : sg.it.s, x, y, cs, '#2d2620');
+          }
+          continue;
+        }
+        const p = sg.p, r = rowAt(p, dd).r, m = sg.m;
+        for (let gc = a; gc <= b; gc++) {
+          const c = gc - sg.x0, x = this.colX(gc);
+          if (c < 0 || c >= p.w) {                      // Platz für Zunahmen
+            if (!masked(m, p, dd, c)) { const s = extSym(p, r, c); drawExtCell(ctx, x, y, cs, wsRow ? SYM[s].ws : s, view); }
+            continue;
+          }
+          if (masked(m, p, dd, c)) continue;
+          const s = p.sym[r][c];
+          if (s === 'cov') {
+            if (gc === a) { let cc = c; while (cc > 0 && p.sym[r][cc] === 'cov') cc--; if (p.sym[r][cc] === 'cable') spans.push([this.colX(sg.x0 + cc), y, p.cab[r + ',' + cc], cellBg(p, r, cc, view)]); }
+            continue;
+          }
+          const bg = cellBg(p, r, c, view);
+          if (s === 'cable') { spans.push([x, y, p.cab[r + ',' + c], bg]); continue; }
+          ctx.fillStyle = bg; ctx.fillRect(x, y, cs, cs);
+          if (view !== 'col' && s !== 'ns') drawGlyph(ctx, wsRow ? SYM[s].ws : s, x, y, cs, inkFor(bg));
+        }
+      }
+    }
+    // Rasterlinien
+    ctx.beginPath();
+    for (let gc = gc0; gc <= gc1 + 1; gc++) { const x = Math.round(this.colX(gc)) + .5; ctx.moveTo(x, gTop); ctx.lineTo(x, gBot); }
+    for (let dd = dLo; dd <= dHi + 1; dd++) { const y = Math.round(this.rowY(dd) + cs) + .5; ctx.moveTo(fx, y); ctx.lineTo(fx + fw, y); }
+    ctx.strokeStyle = 'rgba(45,38,32,.22)'; ctx.lineWidth = 1; ctx.stroke();
+    for (const [x, y, c, bg] of spans) if (c) drawSpan(ctx, x, y, cs, c, bg, inkFor(bg), view !== 'col');
+    // weggefallene Maschen (grau) bzw. leerer Platz außerhalb
+    for (let dd = dLo; dd <= dHi; dd++) {
+      const y = this.rowY(dd);
+      for (const sg of lay.segs) {
+        if (!sg.p) continue;
+        const p = sg.p, L = sg.m.L[dd], R = sg.m.R[dd];
+        if (L > 0) drawHatch(ctx, this.colX(sg.x0), y, L * cs, cs);
+        if (R > 0) drawHatch(ctx, this.colX(sg.x0 + p.w - R), y, R * cs, cs);
+        const emptyL = (sg.x0 - sg.start) - Math.max(0, -L), emptyR = (sg.end - sg.x0 - p.w) - Math.max(0, -R);
+        ctx.fillStyle = '#f6f1ea';
+        if (emptyL > 0) ctx.fillRect(this.colX(sg.start), y - .5, emptyL * cs, cs + 1);
+        if (emptyR > 0) ctx.fillRect(this.colX(sg.end - emptyR), y - .5, emptyR * cs, cs + 1);
+      }
+    }
+    // Trennlinien zwischen den Mustern + Linie, wo ein Mustersatz neu beginnt
+    ctx.beginPath();
+    for (const sg of lay.segs) for (const gx of [sg.start, sg.end]) { const x = Math.round(this.colX(gx)) + .5; ctx.moveTo(x, gTop); ctx.lineTo(x, gBot); }
+    ctx.strokeStyle = '#2d2620'; ctx.lineWidth = 1.5; ctx.stroke(); ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (const sg of lay.segs) {
+      if (!sg.p) continue;
+      for (let dd = Math.max(1, dLo); dd <= dHi + 1; dd++) {
+        if (rowAt(sg.p, dd).r !== rowAt(sg.p, dd - 1).r + 1) { const y = Math.round(this.rowY(dd - 1)) + .5; ctx.moveTo(this.colX(sg.start), y); ctx.lineTo(this.colX(sg.end), y); }
+      }
+    }
+    ctx.strokeStyle = '#2d6a8a'; ctx.lineWidth = 2.5; ctx.setLineDash([8, 5]); ctx.stroke(); ctx.setLineDash([]); ctx.lineWidth = 1;
+    // Umschläge
+    for (const sg of lay.segs) {
+      if (!sg.p) continue;
+      const insR = insByRow(sg.p);
+      for (let dd = dLo; dd <= dHi; dd++) for (const c of insR[rowAt(sg.p, dd).r] || []) drawIns(ctx, this.colX(sg.x0 + c), this.rowY(dd) + cs / 2, cs);
+    }
+    // Blass machen: fertig = stark, kommend = leicht; aktive Reihe kräftig umrandet
+    const ay = this.rowY(active);
+    ctx.fillStyle = 'rgba(246,241,234,.5)'; ctx.fillRect(fx - cs, gTop - 2, fw + 2 * cs, ay - gTop + 2);
+    ctx.fillStyle = 'rgba(246,241,234,.82)'; ctx.fillRect(fx - cs, ay + cs, fw + 2 * cs, gBot - ay - cs + 2);
+    ctx.lineWidth = 3.5; ctx.strokeStyle = '#e4572e'; ctx.strokeRect(fx - 2, ay - 2, fw + 4, cs + 4);
+    // Schildchen über der aktiven Reihe: welches Muster, welche Musterreihe
+    if (lay.segs.some(s => s.p)) {
+      ctx.font = `bold 11px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      for (const sg of lay.segs) {
+        if (!sg.p) continue;
+        const r = rowAt(sg.p, active).r, wPx = (sg.end - sg.start) * cs;
+        let t = `${sg.p.name} ${r + 1}/${sg.p.h}`;
+        if (ctx.measureText(t).width > wPx - 6) t = `${r + 1}/${sg.p.h}`;
+        if (ctx.measureText(t).width > wPx - 4) t = `${r + 1}`;
+        const tw = ctx.measureText(t).width + 10, cx = this.colX(sg.start) + wPx / 2, y0 = ay - 22;
+        pill(ctx, cx - tw / 2, y0, { w: tw, h: 17 }, '#2d6a8a');
+        ctx.fillStyle = '#fff'; ctx.fillText(t, cx, y0 + 9);
+      }
+    }
+    ctx.restore();
+
+    // Ränder: Reihennummer (gesamt)
+    ctx.fillStyle = '#f6f1ea';
+    ctx.fillRect(0, 0, M.l, this.H); ctx.fillRect(this.W - M.r, 0, M.r, this.H); ctx.fillRect(0, this.H - M.b, this.W, M.b);
+    const step = cs >= 16 ? 1 : cs >= 9 ? 2 : 5;
+    const lx = clamp(fx - M.l / 2 - 1, M.l / 2, this.W - M.r / 2), rx = clamp(fx + fw + M.r / 2 + 1, M.l / 2, this.W - M.r / 2);
+    ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
+    for (let dd = dLo; dd <= dHi; dd++) {
+      const y = this.rowY(dd) + cs / 2, isA = dd === active;
+      if (!isA && (dd + 1) % step !== 0 && dd !== 0) continue;
+      if (isA) for (const cx of [lx, rx]) pill(ctx, cx - M.l / 2 + 1, y - 11, { w: M.l - 3, h: 22 }, '#e4572e');
+      ctx.fillStyle = isA ? '#fff' : '#8a7d70';
+      ctx.font = `${isA ? 'bold ' : ''}12px ${FONT}`;
+      ctx.fillText(dd + 1, lx, y); ctx.fillText(dd + 1, rx, y);
+    }
   }
 }
 
@@ -726,13 +905,15 @@ class ChartView {
 let screenNow = 'list';
 function show(name) {
   screenNow = name;
-  for (const s of ['list', 'edit', 'knit']) $('#scr-' + s).hidden = s !== name;
+  for (const s of ['list', 'proj', 'edit', 'knit']) $('#scr-' + s).hidden = s !== name;
   $('#info').hidden = true;
   if (name === 'knit') Knit.enter(); else Wake.off();
   if (name === 'edit') Editor.enter();
-  if (name === 'list') { saveNow(); cur = null; List.render(); }
+  if (name === 'proj') Proj.render();
+  if (name === 'list') { saveNow(); cur = null; curPat = null; List.render(); }
 }
 document.querySelectorAll('[data-act=home]').forEach(b => b.onclick = () => show('list'));
+document.querySelectorAll('[data-act=proj]').forEach(b => b.onclick = () => { saveNow(); show('proj'); });
 
 /* ---------- Bildschirm an lassen ---------- */
 const Wake = {
@@ -744,7 +925,7 @@ const Wake = {
 };
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && screenNow === 'knit') Wake.on(); });
 
-/* ---------- Sheets ---------- */
+/* ---------- Sheets / Rückfragen ---------- */
 function sheet(html, { clear = false, onClose } = {}) {
   const bg = document.createElement('div');
   bg.className = 'sheet-bg' + (clear ? ' clear' : '');
@@ -755,7 +936,6 @@ function sheet(html, { clear = false, onClose } = {}) {
   bg.querySelectorAll('[data-close]').forEach(b => b.onclick = close);
   return { root: bg.firstChild, close };
 }
-
 // Eigene Rückfrage statt confirm()/prompt() – die werden in installierten Web-Apps teils blockiert
 function ask(title, { text = '', ok = 'OK', danger = false, input = null } = {}) {
   return new Promise(resolve => {
@@ -771,10 +951,35 @@ function ask(title, { text = '', ok = 'OK', danger = false, input = null } = {})
     if (inp) { inp.focus(); inp.select(); inp.onkeydown = e => { if (e.key === 'Enter') s.root.querySelector('[data-ok]').click(); }; }
   });
 }
-function progressText(p) {
-  if (!p.abs) return 'Noch nicht begonnen';
-  const { r, sat } = rowAt(p, p.abs);
-  return `Bei Reihe ${r + 1}${sat >= 0 ? ` · Satz ${sat + 1}${p.rep.times ? '/' + p.rep.times : ''}` : ''} · ${p.abs} gestrickt`;
+// Dialog für Name + Größe eines neuen Musters
+function patternDialog(title, okLabel, onOk, def = { name: 'A.1', w: 12, h: 8 }) {
+  const s = sheet(`<h3>${esc(title)}</h3>
+    <label><span>Name</span><input type="text" id="n-name" value="${esc(def.name)}"></label>
+    <p class="hint">Zeichne nur so viel, bis sich das Muster wiederholt – die App wiederholt es endlos nach oben.</p>
+    <label><span>Maschen (Breite)</span><input type="number" id="n-w" value="${def.w}" min="1" max="300" inputmode="numeric"></label>
+    <label><span>Reihen bis zur Wiederholung</span><input type="number" id="n-h" value="${def.h}" min="1" max="500" inputmode="numeric"></label>
+    <div class="row-btns"><button class="btn" data-close>Abbrechen</button><button class="btn primary" id="n-ok">${esc(okLabel)}</button></div>`);
+  s.root.querySelector('#n-ok').onclick = () => {
+    const w = clamp(parseInt(s.root.querySelector('#n-w').value) || 12, 1, 300);
+    const h = clamp(parseInt(s.root.querySelector('#n-h').value) || 8, 1, 500);
+    const name = s.root.querySelector('#n-name').value.trim() || 'Muster';
+    s.close(); onOk({ name, w, h });
+  };
+}
+function plainDialog(it, onOk) {
+  const s = sheet(`<h3>${it ? 'Maschen ändern' : 'Maschen einfügen'}</h3>
+    <p class="hint">Einfache Maschen zwischen den Mustern, z. B. „3 re“ oder „5 links“. Sie bleiben in jeder Reihe gleich.</p>
+    <label><span>Anzahl Maschen</span><input type="number" id="pl-n" value="${it ? it.n : 3}" min="1" max="200" inputmode="numeric"></label>
+    <label><span>Art (auf der schönen Seite)</span><select id="pl-s"><option value="k" ${!it || it.s === 'k' ? 'selected' : ''}>V rechts</option><option value="p" ${it && it.s === 'p' ? 'selected' : ''}>Ω links</option></select></label>
+    <div class="row-btns"><button class="btn" data-close>Abbrechen</button><button class="btn primary" id="pl-ok">${it ? 'Speichern' : 'Einfügen'}</button></div>`);
+  s.root.querySelector('#pl-ok').onclick = () => {
+    const n = clamp(parseInt(s.root.querySelector('#pl-n').value) || 1, 1, 200);
+    const sv = s.root.querySelector('#pl-s').value;
+    s.close(); onOk({ kind: 'plain', n, s: sv });
+  };
+}
+function progressText(pr) {
+  return pr.abs ? `${pr.abs} Reihe${pr.abs === 1 ? '' : 'n'} gestrickt` : 'Noch nicht begonnen';
 }
 
 /* ---------- Projektliste ---------- */
@@ -782,13 +987,12 @@ const List = {
   render() {
     const el = $('#proj-list');
     projects.sort((a, b) => b.updated - a.updated);
-    if (!projects.length) { el.innerHTML = '<div class="empty">Noch kein Muster. Tippe auf „+ Neues Muster“.</div>'; return; }
-    el.innerHTML = projects.map(p => `
-      <div class="card" data-id="${p.id}">
+    if (!projects.length) { el.innerHTML = '<div class="empty">Noch kein Projekt. Tippe auf „+ Neues Projekt“.</div>'; return; }
+    el.innerHTML = projects.map(pr => `
+      <div class="card" data-id="${pr.id}">
         <canvas width="152" height="152"></canvas>
-        <div class="meta"><b>${esc(p.name)}</b>
-          <small>${p.w} Maschen × ${p.h} Reihen${p.round ? ' · in Runden' : ''}<br>
-          ${progressText(p)}</small></div>
+        <div class="meta"><b>${esc(pr.name)}</b>
+          <small>${pr.patterns.length} Muster${pr.round ? ' · in Runden' : ''}<br>${progressText(pr)}</small></div>
         <div class="acts">
           <button class="btn primary" data-a="knit">Stricken</button>
           <button class="btn" data-a="edit">Bearbeiten</button>
@@ -796,24 +1000,15 @@ const List = {
         </div>
       </div>`).join('');
     el.querySelectorAll('.card').forEach(card => {
-      const p = projects.find(x => x.id === card.dataset.id);
-      this.thumb(card.querySelector('canvas'), p);
-      card.querySelectorAll('[data-a]').forEach(b => b.onclick = () => this.act(p, b.dataset.a));
+      const pr = projects.find(x => x.id === card.dataset.id);
+      layoutThumb(card.querySelector('canvas'), pr);
+      card.querySelectorAll('[data-a]').forEach(b => b.onclick = () => this.act(pr, b.dataset.a));
     });
   },
-  thumb(cv, p) {
-    const ctx = cv.getContext('2d'), S = cv.width, cs = Math.min(S / p.w, S / p.h);
-    const ox = (S - p.w * cs) / 2, oy = (S - p.h * cs) / 2;
-    for (let r = 0; r < p.h; r++) for (let c = 0; c < p.w; c++) {
-      const s = p.sym[r][c];
-      let f = cellBg(p, r, c, 'both');
-      if (f === '#ffffff') f = s === 'p' ? '#e3d8cb' : (s === 'cable' || s === 'cov') ? '#c9a27e' : '#fffdf9';
-      ctx.fillStyle = f; ctx.fillRect(ox + c * cs, oy + (p.h - 1 - r) * cs, Math.ceil(cs), Math.ceil(cs));
-    }
-  },
-  act(p, a) {
-    if (a === 'knit' || a === 'edit') { cur = p; show(a); return; }
-    const s = sheet(`<h3>${esc(p.name)}</h3><div class="menu-list">
+  act(pr, a) {
+    if (a === 'knit') { cur = pr; if (!pr.layout.length) { toast('Leg zuerst ein Muster an'); show('proj'); } else show('knit'); return; }
+    if (a === 'edit') { cur = pr; show('proj'); return; }
+    const s = sheet(`<h3>${esc(pr.name)}</h3><div class="menu-list">
       <button class="btn" data-m="ren">Umbenennen</button>
       <button class="btn" data-m="dup">Duplizieren</button>
       <button class="btn" data-m="exp">Exportieren (Datei teilen/sichern)</button>
@@ -822,30 +1017,26 @@ const List = {
     s.root.querySelectorAll('[data-m]').forEach(b => b.onclick = async () => {
       s.close();
       const m = b.dataset.m;
-      if (m === 'ren') { const n = await ask('Neuer Name', { input: p.name, ok: 'Speichern' }); if (n && n.trim()) { p.name = n.trim(); await DB.put(p); this.render(); } }
-      if (m === 'dup') { const c = JSON.parse(JSON.stringify(p)); Object.assign(c, { id: uid(), name: p.name + ' (Kopie)', created: Date.now(), updated: Date.now(), abs: 0, vk: null }); projects.push(c); await DB.put(c); this.render(); }
-      if (m === 'exp') exportProject(p);
-      if (m === 'del' && await ask(`„${p.name}“ löschen?`, { text: 'Das Muster und dein Fortschritt sind danach weg. Das kann nicht rückgängig gemacht werden.', ok: 'Endgültig löschen', danger: true })) {
-        try { await DB.del(p.id); projects = projects.filter(x => x.id !== p.id); this.render(); toast('Gelöscht'); }
+      if (m === 'ren') { const n = await ask('Neuer Name', { input: pr.name, ok: 'Speichern' }); if (n && n.trim()) { pr.name = n.trim(); await DB.put(pr); this.render(); } }
+      if (m === 'dup') { const c = JSON.parse(JSON.stringify(pr)); Object.assign(c, { id: uid(), name: pr.name + ' (Kopie)', created: Date.now(), updated: Date.now(), abs: 0, vk: null }); projects.push(c); await DB.put(c); this.render(); }
+      if (m === 'exp') exportProject(pr);
+      if (m === 'del' && await ask(`„${pr.name}“ löschen?`, { text: 'Das Projekt mit allen Mustern und deinem Fortschritt ist danach weg. Das kann nicht rückgängig gemacht werden.', ok: 'Endgültig löschen', danger: true })) {
+        try { await DB.del(pr.id); projects = projects.filter(x => x.id !== pr.id); this.render(); toast('Gelöscht'); }
         catch (e) { toast('Löschen fehlgeschlagen: ' + e.message, 4000); }
       }
     });
   },
   newDialog() {
-    const s = sheet(`<h3>Neues Muster</h3>
-      <label><span>Name</span><input type="text" id="n-name" value="Mein Muster"></label>
-      <p class="hint">Zeichne nur so viel, bis sich das Muster wiederholt – die App wiederholt es dann endlos nach oben.</p>
-      <label><span>Maschen (Breite)</span><input type="number" id="n-w" value="12" min="1" max="300" inputmode="numeric"></label>
-      <label><span>Reihen bis zur Wiederholung</span><input type="number" id="n-h" value="8" min="1" max="500" inputmode="numeric"></label>
+    const s = sheet(`<h3>Neues Projekt</h3>
+      <label><span>Name</span><input type="text" id="n-name" value="Pullover"></label>
+      <p class="hint">Ein Projekt kann mehrere Muster enthalten, die nebeneinander liegen (z. B. A.1, A.7, Zopf …).</p>
       <label><span>Strickart</span><select id="n-round"><option value="0">Flach (hin & zurück)</option><option value="1">In Runden</option></select></label>
       <label><span>Reihe 1 ist eine …</span><select id="n-ws"><option value="0">Hinreihe</option><option value="1">Rückreihe</option></select></label>
       <div class="row-btns"><button class="btn" data-close>Abbrechen</button><button class="btn primary" id="n-ok">Anlegen</button></div>`);
     s.root.querySelector('#n-ok').onclick = async () => {
-      const w = clamp(parseInt(s.root.querySelector('#n-w').value) || 20, 1, 300);
-      const h = clamp(parseInt(s.root.querySelector('#n-h').value) || 24, 1, 500);
-      const p = newProject({ name: s.root.querySelector('#n-name').value.trim() || 'Muster', w, h,
+      const pr = newProject({ name: s.root.querySelector('#n-name').value.trim() || 'Projekt',
         round: s.root.querySelector('#n-round').value === '1', firstWS: s.root.querySelector('#n-ws').value === '1' });
-      projects.push(p); await DB.put(p); s.close(); cur = p; show('edit');
+      projects.push(pr); await DB.put(pr); s.close(); cur = pr; show('proj');
     };
   },
 };
@@ -855,101 +1046,214 @@ $('#file-import').onchange = async e => {
   const f = e.target.files[0]; e.target.value = '';
   if (!f) return;
   try {
-    const p = JSON.parse(await f.text());
-    if (p.app !== 'reihenweise' || !Array.isArray(p.sym) || !p.w || !p.h) throw new Error('Keine Reihenweise-Datei');
-    for (const d of p.customDefs || []) if (!cusDef(d.id)) CUSTOM.push(d);
+    const o = JSON.parse(await f.text());
+    if (o.app !== 'reihenweise' || !(Array.isArray(o.sym) || Array.isArray(o.patterns))) throw new Error('Keine Reihenweise-Datei');
+    for (const d of o.customDefs || []) if (!cusDef(d.id)) CUSTOM.push(d);
     saveCustom();
-    delete p.app; delete p.customDefs; migrate(p); p.id = uid(); p.updated = Date.now();
-    projects.push(p); await DB.put(p); List.render(); toast('Importiert: ' + p.name);
+    delete o.app; delete o.customDefs;
+    const pr = migrate(o); pr.id = uid(); pr.updated = Date.now(); pr.vk = null;
+    projects.push(pr); await DB.put(pr); List.render(); toast('Importiert: ' + pr.name);
   } catch (err) { toast('Import fehlgeschlagen: ' + err.message, 4000); }
 };
-async function exportProject(p) {
+async function exportProject(pr) {
   // benutzte eigene Zeichen mitnehmen
-  const ids = new Set(Object.values(p.cab).filter(d => d && d.custom).map(d => d.custom));
-  const data = JSON.stringify({ app: 'reihenweise', ...p, customDefs: CUSTOM.filter(d => ids.has(d.id)) });
-  const name = (p.name.replace(/[^\wäöüÄÖÜß-]+/g, '_') || 'muster') + '.json';
+  const ids = new Set();
+  for (const p of pr.patterns) for (const d of Object.values(p.cab)) if (d && d.custom) ids.add(d.custom);
+  const data = JSON.stringify({ app: 'reihenweise', ...pr, customDefs: CUSTOM.filter(d => ids.has(d.id)) });
+  const name = (pr.name.replace(/[^\wäöüÄÖÜß-]+/g, '_') || 'projekt') + '.json';
   const file = new File([data], name, { type: 'application/json' });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
-    try { await navigator.share({ files: [file], title: p.name }); return; } catch (e) { if (e.name === 'AbortError') return; }
+    try { await navigator.share({ files: [file], title: pr.name }); return; } catch (e) { if (e.name === 'AbortError') return; }
   }
   const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
 
+/* ---------- Projekt-Bildschirm: Anordnung + Muster ---------- */
+const Proj = {
+  render() {
+    const pr = cur;
+    $('#proj-title').textContent = pr.name;
+    invalidateMasks(pr);
+    const lay = knitLayout(pr, 2), row1 = rowStitchCols(lay, 0).length;
+    const body = $('#proj-body');
+    body.innerHTML = `
+      <div class="sec">
+        <h3>Anordnung</h3>
+        <p class="hint">So liegen die Muster beim Stricken nebeneinander – von links nach rechts. Jedes Muster wiederholt sich mit seiner eigenen Höhe nach oben.</p>
+        ${pr.layout.length ? '<div class="lay-prev"><canvas></canvas></div>' : ''}
+        <div class="lay-list">${pr.layout.map((it, i) => {
+          const p = it.kind === 'pat' ? patById(pr, it.pid) : null;
+          const nm = p ? esc(p.name) : plainName(it), sub = p ? `${p.w} M · wiederholt alle ${p.rep.to - p.rep.from + 1} Reihen` : 'Zwischenmaschen';
+          return `<div class="lay-item" data-i="${i}"><span class="num">${i + 1}</span>
+            <span class="nm"><b>${nm}</b><small>${sub}</small></span>
+            <button class="btn ghost icon" data-l="left" title="Nach links" ${i === 0 ? 'disabled' : ''}>◀</button>
+            <button class="btn ghost icon" data-l="right" title="Nach rechts" ${i === pr.layout.length - 1 ? 'disabled' : ''}>▶</button>
+            ${p ? '' : '<button class="btn ghost icon" data-l="edit" title="Ändern">✎</button>'}
+            <button class="btn ghost icon" data-l="del" title="Entfernen">✕</button></div>`;
+        }).join('') || '<p class="hint">Noch leer – lege unten ein Muster an.</p>'}</div>
+        <div class="row-btns"><button class="btn" id="pj-ins">+ Muster einsetzen</button><button class="btn" id="pj-plain">+ Maschen</button></div>
+        ${pr.layout.length ? `<p class="hint" style="margin-top:10px">Reihe 1: <b>${row1} Maschen</b> insgesamt.</p>` : ''}
+      </div>
+      <div class="sec">
+        <h3>Muster in diesem Projekt</h3>
+        <p class="hint">Jedes Muster nur einmal zeichnen – oben kann es mehrmals eingesetzt werden. Änderungen gelten überall.</p>
+        <div class="pat-cards">${pr.patterns.map(p => `
+          <div class="card" data-pid="${p.id}"><canvas width="152" height="152"></canvas>
+            <div class="meta"><b>${esc(p.name)}</b><small>${p.w} Maschen × ${p.h} Reihen<br>${patUses(pr, p.id)}× eingesetzt</small></div>
+            <div class="acts"><button class="btn primary" data-m="edit">Bearbeiten</button><button class="btn ghost" data-m="more">⋯</button></div>
+          </div>`).join('')}</div>
+        <div class="row-btns"><button class="btn primary" id="pj-new">+ Neues Muster</button></div>
+      </div>`;
+    const prev = body.querySelector('.lay-prev canvas');
+    if (prev) layoutThumb(prev, pr, { labels: true, maxCell: 12 });
+    body.querySelectorAll('.lay-item').forEach(el => {
+      const i = +el.dataset.i;
+      el.querySelectorAll('[data-l]').forEach(b => b.onclick = () => this.layoutAct(i, b.dataset.l));
+    });
+    body.querySelectorAll('[data-pid]').forEach(card => {
+      const p = patById(pr, card.dataset.pid);
+      patThumb(card.querySelector('canvas'), p);
+      card.querySelector('[data-m=edit]').onclick = () => { curPat = p; show('edit'); };
+      card.querySelector('[data-m=more]').onclick = () => this.patMenu(p);
+    });
+    body.querySelector('#pj-new').onclick = () => patternDialog('Neues Muster', 'Anlegen & zeichnen', o => {
+      const p = newPattern(o); pr.patterns.push(p); pr.layout.push({ kind: 'pat', pid: p.id }); pr.vk = null;
+      saveNow(); curPat = p; show('edit');
+    }, { name: 'A.' + (pr.patterns.length + 1), w: 12, h: 8 });
+    body.querySelector('#pj-ins').onclick = () => this.insertPicker();
+    body.querySelector('#pj-plain').onclick = () => plainDialog(null, it => { pr.layout.push(it); pr.vk = null; saveNow(); this.render(); });
+  },
+  layoutAct(i, a) {
+    const pr = cur, L = pr.layout;
+    if (a === 'edit') { plainDialog(L[i], it => { L[i] = it; pr.vk = null; saveNow(); this.render(); }); return; }
+    if (a === 'left' && i > 0) [L[i - 1], L[i]] = [L[i], L[i - 1]];
+    if (a === 'right' && i < L.length - 1) [L[i + 1], L[i]] = [L[i], L[i + 1]];
+    if (a === 'del') L.splice(i, 1);
+    pr.vk = null; saveNow(); this.render();
+  },
+  insertPicker() {
+    const pr = cur;
+    if (!pr.patterns.length) { toast('Leg zuerst ein Muster an'); return; }
+    const s = sheet(`<h3>Muster einsetzen</h3><p class="hint">Wird rechts angehängt; mit ◀ ▶ verschieben.</p>
+      <div class="menu-list">${pr.patterns.map(p => `<button class="btn" data-pid="${p.id}">${esc(p.name)} <small style="color:var(--mute)">· ${p.w} M × ${p.h} R</small></button>`).join('')}
+      <button class="btn ghost" data-close>Abbrechen</button></div>`);
+    s.root.querySelectorAll('[data-pid]').forEach(b => b.onclick = () => {
+      pr.layout.push({ kind: 'pat', pid: b.dataset.pid }); pr.vk = null; saveNow(); s.close(); this.render();
+    });
+  },
+  patMenu(p) {
+    const pr = cur;
+    const s = sheet(`<h3>${esc(p.name)}</h3><div class="menu-list">
+      <button class="btn" data-m="ren">Umbenennen</button>
+      <button class="btn" data-m="dup">Duplizieren (als neues Muster)</button>
+      <button class="btn danger" data-m="del">Löschen</button>
+      <button class="btn ghost" data-close>Abbrechen</button></div>`);
+    s.root.querySelectorAll('[data-m]').forEach(b => b.onclick = async () => {
+      s.close();
+      const m = b.dataset.m;
+      if (m === 'ren') { const n = await ask('Neuer Name', { input: p.name, ok: 'Speichern' }); if (n && n.trim()) { p.name = n.trim(); saveNow(); this.render(); } }
+      if (m === 'dup') { const c = JSON.parse(JSON.stringify(p)); Object.assign(c, { id: uid(), name: p.name + ' (Kopie)', ve: null }); pr.patterns.push(c); saveNow(); this.render(); }
+      if (m === 'del' && await ask(`Muster „${p.name}“ löschen?`, { text: `Es wird auch aus der Anordnung entfernt (${patUses(pr, p.id)}×). Das kann nicht rückgängig gemacht werden.`, ok: 'Löschen', danger: true })) {
+        pr.patterns = pr.patterns.filter(x => x.id !== p.id);
+        pr.layout = pr.layout.filter(it => !(it.kind === 'pat' && it.pid === p.id));
+        pr.vk = null; saveNow(); this.render();
+      }
+    });
+  },
+};
+$('#btn-pset').onclick = () => projectSettings();
+$('#btn-ptoknit').onclick = () => { if (!cur.layout.length) { toast('Leg zuerst ein Muster an'); return; } show('knit'); };
+
 /* ---------- Strick-Modus ---------- */
-const knitView = new ChartView('knit', $('#knit-wrap'), $('#knit-cv'));
+const knitView = new KnitView($('#knit-wrap'), $('#knit-cv'));
 const Knit = {
   enter() {
-    const p = cur;
-    invalidateMask(p); // Muster kann im Editor geändert worden sein
+    const pr = cur;
+    invalidateMasks(pr); // Muster können im Editor geändert worden sein
     $('#knit-main').classList.toggle('left', SET.btnLeft);
     knitView.resize();
-    if (!p.vk) knitView.fit();
+    if (!pr.vk) knitView.fit();
     this.update(); this.box();
     Wake.on();
   },
   update() {
-    const p = cur, ws = isWS(p);
+    const pr = cur, ws = isWS(pr);
     const rsA = SET.rsArrow, wsA = rsA === '→' ? '←' : '→';
     $('#knit-arrow').textContent = ws ? wsA : rsA;
-    $('#knit-side').textContent = p.round ? 'Runde' : ws ? 'Rückreihe' : 'Hinreihe';
+    $('#knit-side').textContent = pr.round ? 'Runde' : ws ? 'Rückreihe' : 'Hinreihe';
     $('#knit-dir').classList.toggle('ws', ws);
-    const { r, sat } = rowAt(p, p.abs);
-    $('#knit-row').textContent = `${p.round ? 'Runde' : 'Reihe'} ${r + 1} / ${p.h}`;
-    const sub = [`${stitchCount(p, absMask(p, p.abs + 2), p.abs, r)} M`];
-    if (sat >= 0 && (!p.rep.times || sat < p.rep.times)) sub.push(`Satz ${sat + 1}${p.rep.times ? ' / ' + p.rep.times : ''}`);
-    sub.push(`gesamt ${p.abs + 1}.`);
+    $('#knit-row').textContent = `${pr.round ? 'Runde' : 'Reihe'} ${pr.abs + 1}`;
+    const lay = knitLayout(pr, pr.abs + 3), sub = [`${rowStitchCols(lay, pr.abs).length} M`];
+    const pats = lay.segs.filter(s => s.p);
+    if (new Set(pats.map(s => s.p.id)).size === 1) {
+      const p = pats[0].p, { r, sat } = rowAt(p, pr.abs);
+      sub.push(`Muster ${r + 1}/${p.h}`);
+      if (sat >= 0 && (!p.rep.times || sat < p.rep.times)) sub.push(`Satz ${sat + 1}${p.rep.times ? '/' + p.rep.times : ''}`);
+    } else sub.push(`${new Set(pats.map(s => s.p.id)).size} Muster`);
     $('#knit-sub').textContent = sub.join(' · ');
-    document.querySelectorAll('#view-seg button').forEach(b => b.classList.toggle('on', b.dataset.v === p.view));
-    $('#btn-box').classList.toggle('on', p.boxOn);
+    document.querySelectorAll('#view-seg button').forEach(b => b.classList.toggle('on', b.dataset.v === pr.view));
+    $('#btn-box').classList.toggle('on', pr.boxOn);
     knitView.draw();
   },
   move(fn) {
-    const p = cur, sy = knitView.rowY(p.abs) + knitView.v.cs / 2;
+    const pr = cur, sy = knitView.rowY(pr.abs) + knitView.v.cs / 2;
     const inView = sy > knitView.M.t && sy < knitView.H - knitView.M.b;
     fn();
-    knitView.placeRow(p.abs, inView ? sy : knitView.H * 0.62);
+    knitView.placeRow(pr.abs, inView ? sy : knitView.H * 0.62);
     $('#info').hidden = true;
     this.update(); saveSoon();
   },
   next() {
-    const p = cur;
-    if (p.abs + 1 >= totalRows(p)) { toast('🎉 Fertig – das war die letzte Reihe!', 3500); return; }
-    this.move(() => { p.abs++; });
-    const { r, sat } = rowAt(p, p.abs);
-    if (r === p.rep.from - 1 && sat > 0) toast(`Mustersatz ${sat + 1} beginnt – wieder ab Reihe ${r + 1}`);
+    const pr = cur;
+    if (pr.abs + 1 >= projectTotal(pr)) { toast('🎉 Fertig – das war die letzte Reihe!', 3500); return; }
+    this.move(() => { pr.abs++; });
+    // Muster, die gerade einen neuen Mustersatz beginnen
+    const starts = pr.patterns.filter(p => patUses(pr, p.id)).filter(p => { const { r, sat } = rowAt(p, pr.abs); return r === p.rep.from - 1 && sat > 0; });
+    if (starts.length) toast(`Neuer Mustersatz: ${starts.map(p => `${p.name} wieder ab Reihe ${p.rep.from}`).join(', ')}`, 2600);
     if (navigator.vibrate) navigator.vibrate(15);
   },
   prev() {
-    const p = cur;
-    if (!p.abs) { toast('Du bist am Anfang'); return; }
-    this.move(() => { p.abs--; });
+    const pr = cur;
+    if (!pr.abs) { toast('Du bist am Anfang'); return; }
+    this.move(() => { pr.abs--; });
   },
-  tap(cell) {
+  tap(h) {
     const info = $('#info');
-    if (!cell) { info.hidden = true; return; }
-    const p = cur, dd = cell.r, r = rowAt(p, dd).r;
-    const ws = isWS(p) && dd === p.abs;
-    const RW = `${p.round ? 'Runde' : 'Reihe'} ${r + 1}`;
+    if (!h) { info.hidden = true; return; }
+    const pr = cur, lay = knitView.lay, dd = h.d, ws = isWS(pr) && dd === pr.abs;
     const say = html => {
       info.innerHTML = html; info.hidden = false;
       clearTimeout(this.infoT); this.infoT = setTimeout(() => info.hidden = true, 7000);
     };
-    // Umschlag auf der Linie?
-    if (cell.nearLine && p.ins[r + ',' + cell.bx]) {
-      return say(`<b>${RW}</b> <small>(gesamt ${dd + 1}.)</small><br><span class="g">O</span> Umschlag zwischen zwei Maschen: ${SYM.yo.how}.<br><small>Ab der nächsten Reihe ist dadurch am Rand eine Masche mehr.</small>`);
+    const RW = `${pr.round ? 'Runde' : 'Reihe'} ${dd + 1}`;
+    // Umschlag auf einer Linie?
+    if (h.nearLine) for (const sg of lay.segs) {
+      if (!sg.p || h.bx < sg.start || h.bx > sg.end) continue;
+      const r = rowAt(sg.p, dd).r, c = h.bx - sg.x0;
+      if (sg.p.ins[r + ',' + c]) return say(`<b>${RW}</b> <small>· ${esc(sg.p.name)} Reihe ${r + 1}</small><br><span class="g">O</span> Umschlag zwischen zwei Maschen: ${SYM.yo.how}.<br><small>Ab der nächsten Reihe ist dadurch am Rand dieses Musters eine Masche mehr.</small>`);
     }
-    if (cell.c < 0 || cell.c >= p.w) {
-      const s = extSym(p, r, cell.c), S = SYM[ws ? SYM[s].ws : s];
-      return say(`<b>${RW}</b> <small>(gesamt ${dd + 1}.)</small><br><span class="g">${S.g}</span> Zugenommene Masche (durch Umschlag/Zunahme weiter unten): ${S.how}.`);
+    const sg = lay.segs.find(s => h.gc >= s.start && h.gc < s.end);
+    if (!sg) return say(`<b>${RW}</b>`);
+    // Maschennummer in dieser Reihe (gezählt ab der Seite, an der die Hinreihe beginnt)
+    const cols = rowStitchCols(lay, dd);
+    const no = gc => { const i = cols.indexOf(gc); return i < 0 ? '' : ` · Masche ${SET.rsArrow === '→' ? i + 1 : cols.length - i}`; };
+    if (!sg.p) {
+      const S = SYM[ws ? SYM[sg.it.s].ws : sg.it.s];
+      return say(`<b>${RW}${no(h.gc)}</b><br>Zwischenmaschen (${plainName(sg.it)}): <span class="g">${S.g}</span> ${S.how}.${ws ? '<br><small>Rückreihe – schon umgerechnet.</small>' : ''}`);
     }
-    let { c } = cell;
+    const p = sg.p, r = rowAt(p, dd).r;
+    let c = h.gc - sg.x0;
+    if (c < 0 || c >= p.w) {
+      const head = `<b>${RW}${no(h.gc)}</b> <small>· ${esc(p.name)} Reihe ${r + 1}/${p.h}</small><br>`;
+      if (masked(sg.m, p, dd, c)) return say(head + 'Hier ist (noch) keine Masche.');
+      const s = extSym(p, r, c), S = SYM[ws ? SYM[s].ws : s];
+      return say(head + `<span class="g">${S.g}</span> Zugenommene Masche (durch Umschlag/Zunahme weiter unten): ${S.how}.`);
+    }
+    if (masked(sg.m, p, dd, c)) return say(`<b>${RW}</b> <small>· ${esc(p.name)} Reihe ${r + 1}/${p.h}</small><br>Keine Masche – diese Randmasche ist durch eine Abnahme weiter unten weggefallen.`);
     while (c > 0 && p.sym[r][c] === 'cov') c--;
     const s = p.sym[r][c];
-    let html = `<b>${RW} · Masche ${stitchNo(p, c)}</b> <small>(gesamt ${dd + 1}.)</small><br>`;
-    if (masked(absMask(p, dd + 2), p, dd, cell.c)) {
-      return say(html + 'Keine Masche – diese Randmasche ist durch eine Abnahme weiter unten weggefallen.');
-    }
+    let html = `<b>${RW}${no(sg.x0 + c)}</b> <small>· ${esc(p.name)} Reihe ${r + 1}/${p.h}</small><br>`;
     if (s === 'cable') {
       const d = p.cab[r + ',' + c];
       html += `<b>${esc(spanName(d))}</b> – ${esc(spanHow(d, ws))}`;
@@ -959,25 +1263,24 @@ const Knit = {
     }
     const noWsText = s === 'cable' && p.cab[r + ',' + c]?.custom && !cusDef(p.cab[r + ',' + c].custom)?.howWS;
     if (ws && !noWsText) html += '<br><small>Rückreihe – schon für die Rückseite umgerechnet.</small>';
-    else if (dd !== p.abs && !p.round) html += '<br><small>Ansicht wie auf der schönen Seite.</small>';
+    else if (dd !== pr.abs && !pr.round) html += '<br><small>Ansicht wie auf der schönen Seite.</small>';
     const ci = p.col[r][c];
     if (ci >= 0 && p.palette[ci]) html += `<br><small>Farbe: <span style="display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;border:1px solid #fff;background:${p.palette[ci]}"></span> Farbe ${ci + 1}</small>`;
-    info.innerHTML = html; info.hidden = false;
-    clearTimeout(this.infoT); this.infoT = setTimeout(() => info.hidden = true, 7000);
+    say(html);
   },
   /* Rechteck-Lesehilfe */
   box() {
-    const p = cur, b = $('#box');
-    b.hidden = !p.boxOn;
-    if (!p.boxOn) return;
-    if (!p.box) {
+    const pr = cur, b = $('#box');
+    b.hidden = !pr.boxOn;
+    if (!pr.boxOn || !knitView.v) return;
+    if (!pr.box) {
       const cs = knitView.v.cs;
-      p.box = { x: knitView.M.l + 8, y: knitView.rowY(p.abs) - cs * 0.4, w: Math.min(knitView.cw - 16, cs * 8), h: cs * 1.8 };
+      pr.box = { x: knitView.M.l + 8, y: knitView.rowY(pr.abs) - cs * 0.4, w: Math.min(knitView.cw - 16, cs * 8), h: cs * 1.8 };
     }
     const W = knitView.W, H = knitView.H;
-    p.box.w = clamp(p.box.w, 40, W); p.box.h = clamp(p.box.h, 24, H);
-    p.box.x = clamp(p.box.x, 0, W - 40); p.box.y = clamp(p.box.y, 30, H - 24);
-    Object.assign(b.style, { left: p.box.x + 'px', top: p.box.y + 'px', width: p.box.w + 'px', height: p.box.h + 'px' });
+    pr.box.w = clamp(pr.box.w, 40, W); pr.box.h = clamp(pr.box.h, 24, H);
+    pr.box.x = clamp(pr.box.x, 0, W - 40); pr.box.y = clamp(pr.box.y, 30, H - 24);
+    Object.assign(b.style, { left: pr.box.x + 'px', top: pr.box.y + 'px', width: pr.box.w + 'px', height: pr.box.h + 'px' });
   },
   boxDrag(handle, kind) {
     let s = null;
@@ -996,17 +1299,21 @@ const Knit = {
     handle.addEventListener('pointerup', end); handle.addEventListener('pointercancel', end);
   },
   legend() {
-    const p = cur, used = new Set(), cabs = new Map();
-    for (let r = 0; r < p.h; r++) for (let c = 0; c < p.w; c++) {
-      const s = p.sym[r][c];
-      if (s === 'cable') { const d = p.cab[r + ',' + c]; if (d) cabs.set(d.custom ? 'c:' + d.custom + ':' + d.w : JSON.stringify(d), d); }
-      else if (s !== 'cov') { used.add(s); if (!p.round) used.add(SYM[s].ws); }
+    const pr = cur, used = new Set(), cabs = new Map();
+    for (const it of pr.layout) if (it.kind === 'plain') { used.add(it.s); if (!pr.round) used.add(SYM[it.s].ws); }
+    for (const p of pr.patterns) {
+      if (!patUses(pr, p.id)) continue;
+      for (let r = 0; r < p.h; r++) for (let c = 0; c < p.w; c++) {
+        const s = p.sym[r][c];
+        if (s === 'cable') { const d = p.cab[r + ',' + c]; if (d) cabs.set(d.custom ? 'c:' + d.custom + ':' + d.w : JSON.stringify(d), d); }
+        else if (s !== 'cov') { used.add(s); if (!pr.round) used.add(SYM[s].ws); }
+      }
+      if (Object.keys(p.ins).length) used.add('yo');
     }
-    if (Object.keys(p.ins).length) used.add('yo');
     const rows = SYM_ORDER.filter(k => used.has(k)).map(k => `<div data-k="${k}"></div><div><b>${SYM[k].name}</b><small>${SYM[k].how}</small></div>`);
-    const crow = [...cabs.values()].map((d, i) => `<div data-c="${i}"></div><div><b>${esc(spanName(d))}</b><small>Hinreihe: ${esc(spanHow(d, false))}${!p.round ? '<br>Rückreihe: ' + esc(spanHow(d, true)) : ''}</small></div>`);
+    const crow = [...cabs.values()].map((d, i) => `<div data-c="${i}"></div><div><b>${esc(spanName(d))}</b><small>Hinreihe: ${esc(spanHow(d, false))}${!pr.round ? '<br>Rückreihe: ' + esc(spanHow(d, true)) : ''}</small></div>`);
     const s = sheet(`<h3>Zeichenerklärung</h3>
-      <p class="hint">Rechte Masche = V, linke Masche = Ω. Kleines Ω im Kästchen = die Links-Variante. Auf Rückreihen zeigt die aktive Reihe automatisch, was du auf der Rückseite strickst.</p>
+      <p class="hint">Rechte Masche = V, linke Masche = Ω. Kleines Ω im Kästchen = die Links-Variante. Auf Rückreihen zeigt die aktive Reihe automatisch, was du auf der Rückseite strickst. Die blauen Schildchen über der aktiven Reihe zeigen, in welcher Reihe du in jedem Muster bist.</p>
       <div class="legend">${rows.join('')}${crow.join('')}</div>
       <div class="row-btns"><button class="btn" data-close>Schließen</button></div>`);
     s.root.querySelectorAll('[data-k]').forEach(d => d.append(glyphCanvas(d.dataset.k, 36)));
@@ -1020,8 +1327,8 @@ $('#btn-zin').onclick = () => knitView.zoomBy(1.2);
 $('#btn-zout').onclick = () => knitView.zoomBy(1 / 1.2);
 $('#btn-center').onclick = () => { knitView.fit(); knitView.draw(); saveSoon(); };
 $('#btn-legend').onclick = () => Knit.legend();
-$('#btn-kedit').onclick = () => show('edit');
-$('#btn-kset').onclick = () => settingsDialog();
+$('#btn-kedit').onclick = () => show('proj');
+$('#btn-kset').onclick = () => projectSettings();
 $('#btn-box').onclick = () => { cur.boxOn = !cur.boxOn; Knit.box(); Knit.update(); saveSoon(); };
 document.querySelectorAll('#view-seg button').forEach(b => b.onclick = () => { cur.view = b.dataset.v; Knit.update(); saveSoon(); });
 Knit.boxDrag($('#box .box-grip'), 'move');
@@ -1029,19 +1336,20 @@ Knit.boxDrag($('#box .box-rz'), 'size');
 $('#info').onclick = () => $('#info').hidden = true;
 new ResizeObserver(() => { if (cur && screenNow === 'knit') Knit.box(); }).observe($('#knit-wrap'));
 
-/* ---------- Editor ---------- */
+/* ---------- Editor (ein Muster) ---------- */
 let editMode = 'paint';
 let tool = { kind: 'sym', id: 'k' };
-const editView = new ChartView('edit', $('#edit-wrap'), $('#edit-cv'));
+const editView = new EditView($('#edit-wrap'), $('#edit-cv'));
 const Editor = {
   undo: [], snap: null, last: null,
   enter() {
-    $('#edit-title').textContent = cur.name;
+    $('#edit-title').textContent = `${cur.name} › ${curPat.name}`;
     this.undo = [];
     editView.resize();
+    if (!curPat.ve) { editView.fit(); editView.draw(); }
     this.tools();
   },
-  snapshot() { return JSON.stringify({ sym: cur.sym, col: cur.col, cab: cur.cab, ins: cur.ins }); },
+  snapshot() { return JSON.stringify({ sym: curPat.sym, col: curPat.col, cab: curPat.cab, ins: curPat.ins }); },
   strokeStart() { this.snap = this.snapshot(); this.last = null; this.lastPos = null; },
   // schnelle Wischbewegung: Zwischenpunkte auffüllen, damit kein Kästchen übersprungen wird
   paintLine(view, sx, sy) {
@@ -1053,22 +1361,22 @@ const Editor = {
     this.paintAt(view, sx, sy);
     this.lastPos = { x: sx, y: sy };
   },
-  strokeCancel() { if (this.snap) { Object.assign(cur, JSON.parse(this.snap)); this.snap = null; editView.draw(); } },
+  strokeCancel() { if (this.snap) { Object.assign(curPat, JSON.parse(this.snap)); this.snap = null; editView.draw(); } },
   strokeEnd() {
     if (this.snap && this.snap !== this.snapshot()) { this.undo.push(this.snap); if (this.undo.length > 40) this.undo.shift(); saveSoon(); }
     this.snap = null;
     // Muster durch Zunahmen breiter/schmaler geworden → Ansicht neu einpassen
-    const m = edgeMask(cur);
+    const m = edgeMask(curPat);
     if (editView.extKey !== m.extL + ',' + m.extR) { editView.fit(); editView.draw(); }
   },
   doUndo() {
     const s = this.undo.pop();
     if (!s) { toast('Nichts zum Rückgängigmachen'); return; }
-    Object.assign(cur, JSON.parse(s)); editView.draw(); saveSoon();
+    Object.assign(curPat, JSON.parse(s)); editView.draw(); saveSoon();
   },
   paintAt(view, sx, sy) {
     const cell = view.cellAt(sx, sy); if (!cell) return;
-    const p = cur, r = cell.r;
+    const p = curPat, r = cell.r;
     // Umschlag: auf die Linie zwischen zwei Maschen (antippen = setzen, nochmal = weg)
     if (tool.kind === 'sym' && tool.id === 'yo') {
       const bx = clamp(cell.bx, 0, p.w), k = r + ',' + bx;
@@ -1110,7 +1418,6 @@ const Editor = {
       b.classList.toggle('on', b.dataset.m === editMode);
       b.onclick = () => { editMode = b.dataset.m; this.tools(); };
     });
-    // Symbole
     const sr = $('#tool-sym'); sr.innerHTML = '';
     const er = document.createElement('button');
     er.textContent = '⌫ Radierer'; er.title = 'Kästchen löschen (zurück auf V, ohne Farbe)';
@@ -1137,14 +1444,14 @@ const Editor = {
     if (isCab) cb.append(glyphCanvas(null, 30, tool.def)); else cb.textContent = 'Zopf…';
     cb.onclick = () => this.cablePicker();
     sr.append(cb);
-    // Farben
+    // Farben (je Muster)
     const cr = $('#tool-col'); cr.innerHTML = '';
     const none = document.createElement('button');
     none.textContent = '⌫ Farbe'; none.title = 'Farbe entfernen';
     none.classList.toggle('on', tool.kind === 'col' && tool.idx === -1);
     none.onclick = () => { tool = { kind: 'col', idx: -1 }; if (editMode === 'pan') editMode = 'paint'; this.tools(); };
     cr.append(none);
-    cur.palette.forEach((hex, i) => {
+    curPat.palette.forEach((hex, i) => {
       const b = document.createElement('button'); b.className = 'swatch';
       b.innerHTML = `<i style="background:${hex}"></i>`;
       const on = tool.kind === 'col' && tool.idx === i;
@@ -1157,14 +1464,14 @@ const Editor = {
       cr.append(b);
     });
     const add = document.createElement('button'); add.textContent = '+ Farbe';
-    add.onclick = () => { cur.palette.push('#888888'); const i = cur.palette.length - 1; tool = { kind: 'col', idx: i }; this.tools(); this.pickColor(i); saveSoon(); };
+    add.onclick = () => { curPat.palette.push('#888888'); const i = curPat.palette.length - 1; tool = { kind: 'col', idx: i }; this.tools(); this.pickColor(i); saveSoon(); };
     cr.append(add);
   },
   pickColor(i) {
     const inp = $('#color-pick');
-    inp.value = cur.palette[i];
-    inp.oninput = () => { cur.palette[i] = inp.value; editView.draw(); };
-    inp.onchange = () => { cur.palette[i] = inp.value; this.tools(); editView.draw(); saveSoon(); };
+    inp.value = curPat.palette[i];
+    inp.oninput = () => { curPat.palette[i] = inp.value; editView.draw(); };
+    inp.onchange = () => { curPat.palette[i] = inp.value; this.tools(); editView.draw(); saveSoon(); };
     inp.click();
   },
   /* --- Eigene Zeichen: auswählen / anlegen / ändern --- */
@@ -1201,7 +1508,7 @@ const Editor = {
       <label class="col"><span>In der Hinreihe</span><textarea data-f="how" rows="2" placeholder="z. B. 2 M auf Hilfsnadel hinter die Arbeit, 1 M re, 2 M von der Hilfsnadel re">${esc(def.how)}</textarea></label>
       <label class="col"><span>In der Rückreihe</span><textarea data-f="howWS" rows="2" placeholder="Was du machst, wenn es auf einer Rückreihe liegt (optional)">${esc(def.howWS)}</textarea></label>
       <label><span>Maschenzahl danach</span><select data-f="delta">${[-3, -2, -1, 0, 1, 2, 3].map(n => `<option value="${n}" ${+def.delta === n ? 'selected' : ''}>${n > 0 ? '+' + n + ' (Zunahme)' : n < 0 ? n + ' (Abnahme)' : 'gleich'}</option>`).join('')}</select></label>
-      <p class="hint">Bei Abnahme fällt ab der nächsten Reihe am Rand eine Masche weg (nach Hinreihe rechts, nach Rückreihe links).</p>
+      <p class="hint">Bei Abnahme fällt ab der nächsten Reihe am Rand des Musters eine Masche weg (nach Hinreihe rechts, nach Rückreihe links).</p>
       <div class="row-btns">${old ? '<button class="btn danger" data-del>Löschen</button>' : ''}<button class="btn" data-close>Abbrechen</button><button class="btn primary" data-ok>Speichern</button></div>`);
     const r = s.root, prev = r.querySelector('.cus-prev');
     const read = () => {
@@ -1258,9 +1565,9 @@ const Editor = {
     });
   },
   template() {
-    const p = cur;
+    const p = curPat;
     const s = sheet(`<h3>Vorlage (Foto/PDF)</h3>
-      <p class="hint">Lege ein Foto oder PDF der Strickschrift unter das Raster und tippe es nach. Tipp: Foto vorher auf die Strickschrift zuschneiden und die Maschen-/Reihenzahl im ⚙︎ passend einstellen.</p>
+      <p class="hint">Lege ein Foto oder PDF der Strickschrift unter das Raster und tippe es nach. Tipp: Foto vorher auf dieses eine Muster (z. B. A.1) zuschneiden und Maschen-/Reihenzahl im ⚙︎ passend einstellen.</p>
       <div class="row-btns" style="margin-top:4px"><button class="btn primary" id="t-file">${p.img ? 'Anderes Bild/PDF' : 'Bild oder PDF wählen'}</button>
       ${p.img ? '<button class="btn danger" id="t-del">Vorlage entfernen</button>' : ''}</div>
       <input type="file" id="t-inp" accept="image/*,application/pdf" hidden>
@@ -1289,8 +1596,8 @@ const Editor = {
 };
 $('#btn-undo').onclick = () => Editor.doUndo();
 $('#btn-tpl').onclick = () => Editor.template();
-$('#btn-eset').onclick = () => settingsDialog();
-$('#btn-toknit').onclick = () => show('knit');
+$('#btn-eset').onclick = () => patternSettings();
+$('#btn-toknit').onclick = () => { saveNow(); show('knit'); };
 
 function shrinkImage(file, max = 2000) {
   return new Promise((res, rej) => {
@@ -1321,85 +1628,109 @@ async function pdfToImage(file) {
 }
 
 /* ---------- Einstellungen ---------- */
-function settingsDialog() {
-  const p = cur;
-  const s = sheet(`<h3>Einstellungen</h3>
-    <h4>Muster</h4>
+const globalSettingsHtml = () => `
+    <h4>Allgemein (alle Projekte)</h4>
+    <label><span>Großer Knopf auf der</span><select id="s-btn"><option value="r" ${!SET.btnLeft ? 'selected' : ''}>rechten Seite</option><option value="l" ${SET.btnLeft ? 'selected' : ''}>linken Seite</option></select></label>
+    <label><span>Pfeil bei Hinreihe</span><select id="s-arr"><option value="→" ${SET.rsArrow === '→' ? 'selected' : ''}>→ links nach rechts</option><option value="←" ${SET.rsArrow === '←' ? 'selected' : ''}>← rechts nach links</option></select></label>
+    <p class="hint">Masche 1 wird auf der Seite gezählt, an der die Hinreihe beginnt.</p>`;
+function readGlobal(r) {
+  SET.btnLeft = r.querySelector('#s-btn').value === 'l'; SET.rsArrow = r.querySelector('#s-arr').value; saveSet();
+}
+// Projekt: Name, Strickart, Fortschritt
+function projectSettings() {
+  const pr = cur;
+  const s = sheet(`<h3>Projekt-Einstellungen</h3>
+    <label><span>Name</span><input type="text" id="s-name" value="${esc(pr.name)}"></label>
+    <label><span>Strickart</span><select id="s-round"><option value="0" ${!pr.round ? 'selected' : ''}>Flach (hin & zurück)</option><option value="1" ${pr.round ? 'selected' : ''}>In Runden</option></select></label>
+    <label><span>Reihe 1 ist eine …</span><select id="s-ws"><option value="0" ${!pr.firstWS ? 'selected' : ''}>Hinreihe</option><option value="1" ${pr.firstWS ? 'selected' : ''}>Rückreihe</option></select></label>
+    <p class="hint">Größe und Wiederholung stellst du je Muster im Editor (⚙︎) ein.</p>
+    ${globalSettingsHtml()}
+    <div class="row-btns"><button class="btn danger" id="s-reset">Fortschritt zurücksetzen</button></div>
+    <div class="row-btns"><button class="btn" data-close>Abbrechen</button><button class="btn primary" id="s-ok">Speichern</button></div>`);
+  const r = s.root;
+  r.querySelector('#s-reset').onclick = async () => {
+    s.close();
+    if (!await ask('Zurück auf Reihe 1?', { text: 'Dein Fortschritt geht verloren.', ok: 'Zurücksetzen', danger: true })) return;
+    pr.abs = 0; pr.vk = null; saveNow(); refresh();
+  };
+  r.querySelector('#s-ok').onclick = () => {
+    pr.name = r.querySelector('#s-name').value.trim() || pr.name;
+    pr.round = r.querySelector('#s-round').value === '1';
+    pr.firstWS = r.querySelector('#s-ws').value === '1';
+    readGlobal(r); invalidateMasks(pr); pr.vk = null;
+    saveNow(); s.close(); refresh();
+  };
+}
+// Muster: Name, Größe, Wiederholung
+function patternSettings() {
+  const p = curPat;
+  const s = sheet(`<h3>Muster-Einstellungen</h3>
     <label><span>Name</span><input type="text" id="s-name" value="${esc(p.name)}"></label>
     <label><span>Maschen (Breite)</span><input type="number" id="s-w" value="${p.w}" min="1" max="300" inputmode="numeric"></label>
     <label><span>Reihen (Höhe)</span><input type="number" id="s-h" value="${p.h}" min="1" max="500" inputmode="numeric"></label>
     <p class="hint">Verkleinern schneidet rechts bzw. oben ab.</p>
-    <label><span>Strickart</span><select id="s-round"><option value="0" ${!p.round ? 'selected' : ''}>Flach (hin & zurück)</option><option value="1" ${p.round ? 'selected' : ''}>In Runden</option></select></label>
-    <label><span>Reihe 1 ist eine …</span><select id="s-ws"><option value="0" ${!p.firstWS ? 'selected' : ''}>Hinreihe</option><option value="1" ${p.firstWS ? 'selected' : ''}>Rückreihe</option></select></label>
     <h4>Mustersatz wiederholen</h4>
     <p class="hint">Zeichne das Muster nur so weit, bis es sich wiederholt. Nach „Bis Reihe“ geht es automatisch wieder bei „Von Reihe“ weiter.</p>
     <label><span>Von Reihe</span><input type="number" id="s-rf" value="${p.rep.from}" min="1" inputmode="numeric"></label>
     <label><span>Bis Reihe</span><input type="number" id="s-rt" value="${p.rep.to}" min="1" inputmode="numeric"></label>
     <label><span>Wiederholen</span><select id="s-rm"><option value="0" ${!p.rep.times ? 'selected' : ''}>Endlos</option><option value="1" ${p.rep.times ? 'selected' : ''}>Feste Anzahl</option></select></label>
     <label id="s-rn-l" ${p.rep.times ? '' : 'hidden'}><span>Wie oft insgesamt</span><input type="number" id="s-rn" value="${p.rep.times || 2}" min="1" max="999" inputmode="numeric"></label>
-    <h4>Allgemein (alle Muster)</h4>
-    <label><span>Großer Knopf auf der</span><select id="s-btn"><option value="r" ${!SET.btnLeft ? 'selected' : ''}>rechten Seite</option><option value="l" ${SET.btnLeft ? 'selected' : ''}>linken Seite</option></select></label>
-    <label><span>Pfeil bei Hinreihe</span><select id="s-arr"><option value="→" ${SET.rsArrow === '→' ? 'selected' : ''}>→ links nach rechts</option><option value="←" ${SET.rsArrow === '←' ? 'selected' : ''}>← rechts nach links</option></select></label>
-    <p class="hint">Masche 1 wird auf der Seite gezählt, an der die Hinreihe beginnt.</p>
-    <div class="row-btns">
-      <button class="btn danger" id="s-reset">Fortschritt zurücksetzen</button>
-    </div>
+    ${globalSettingsHtml()}
     <div class="row-btns"><button class="btn" data-close>Abbrechen</button><button class="btn primary" id="s-ok">Speichern</button></div>`);
   const r = s.root, val = id => r.querySelector(id).value;
   r.querySelector('#s-rm').onchange = e => { r.querySelector('#s-rn-l').hidden = e.target.value === '0'; };
-  r.querySelector('#s-reset').onclick = async () => {
-    s.close();
-    if (!await ask('Zurück auf Reihe 1?', { text: 'Dein Fortschritt geht verloren.', ok: 'Zurücksetzen', danger: true })) return;
-    p.abs = 0; p.vk = null; saveSoon(); refresh();
-  };
   r.querySelector('#s-ok').onclick = async () => {
     const W = clamp(parseInt(val('#s-w')) || p.w, 1, 300), H = clamp(parseInt(val('#s-h')) || p.h, 1, 500);
     if ((W < p.w || H < p.h) && !await ask('Muster verkleinern?', { text: 'Abgeschnittene Kästchen (rechts bzw. oben) gehen verloren.', ok: 'Verkleinern', danger: true })) return;
     const oldH = p.h;
     p.name = val('#s-name').trim() || p.name;
-    if (W !== p.w || H !== p.h) {
-      Editor.undo.push(Editor.snapshot());
-      resizeProject(p, W, H); p.ve = null;
-    }
-    p.round = val('#s-round') === '1';
-    p.firstWS = val('#s-ws') === '1';
+    if (W !== p.w || H !== p.h) { Editor.undo.push(Editor.snapshot()); resizePattern(p, W, H); p.ve = null; }
     let rt = parseInt(val('#s-rt')) || p.h;
     if (rt === oldH) rt = p.h; // „bis zur letzten Reihe“ wächst mit
     const from = clamp(parseInt(val('#s-rf')) || 1, 1, p.h);
     p.rep = { from, to: clamp(rt, from, p.h), times: val('#s-rm') === '0' ? 0 : clamp(parseInt(val('#s-rn')) || 1, 1, 999) };
-    p.vk = null;
-    SET.btnLeft = val('#s-btn') === 'l'; SET.rsArrow = val('#s-arr'); saveSet();
-    saveSoon(); s.close(); refresh();
+    readGlobal(r); cur.vk = null;
+    saveNow(); s.close(); refresh();
   };
 }
 function refresh() {
-  if (screenNow === 'knit') { Knit.enter(); }
-  if (screenNow === 'edit') { $('#edit-title').textContent = cur.name; editView.resize(); }
+  if (screenNow === 'knit') Knit.enter();
+  if (screenNow === 'proj') Proj.render();
+  if (screenNow === 'edit') { $('#edit-title').textContent = `${cur.name} › ${curPat.name}`; if (!curPat.ve) editView.fit(); editView.resize(); }
 }
 
 /* ---------- Beispiele beim ersten Start ---------- */
 function demos() {
-  // Zopf: 12 Maschen, Rapport 8 Reihen, 3/3-Zopf auf Hinreihe 5 – wiederholt sich endlos
-  const z = newProject({ name: 'Beispiel: Zopf', w: 12, h: 8 });
-  for (let r = 0; r < 8; r++) {
-    z.sym[r] = ['p', 'p', 'p', 'k', 'k', 'k', 'k', 'k', 'k', 'p', 'p', 'p'];
-  }
-  placeCable(z, 4, 3, CABLES[4]);
-  z.updated = Date.now() - 1000;
+  // Pullover: Perlmuster (2 Reihen), Zopf (8 Reihen) – nebeneinander, mit Zwischenmaschen
+  const pr = newProject({ name: 'Beispiel: Pullover' });
+  const perl = newPattern({ name: 'Perlmuster', w: 4, h: 2 });
+  perl.sym[0] = ['k', 'p', 'k', 'p']; perl.sym[1] = ['p', 'k', 'p', 'k'];
+  const zopf = newPattern({ name: 'Zopf', w: 6, h: 8 });
+  for (let r = 0; r < 8; r++) zopf.sym[r] = ['k', 'k', 'k', 'k', 'k', 'k'];
+  placeCable(zopf, 4, 0, CABLES[4]);
+  pr.patterns = [perl, zopf];
+  pr.layout = [{ kind: 'plain', n: 3, s: 'p' }, { kind: 'pat', pid: perl.id }, { kind: 'plain', n: 2, s: 'p' },
+    { kind: 'pat', pid: zopf.id }, { kind: 'plain', n: 2, s: 'p' }, { kind: 'pat', pid: perl.id }, { kind: 'plain', n: 3, s: 'p' }];
+  pr.updated = Date.now();
   // Herz in Farbe
   const H = ['...........', '..XX...XX..', '.XXXX.XXXX.', '.XXXXXXXXX.', '.XXXXXXXXX.',
     '..XXXXXXX..', '...XXXXX...', '....XXX....', '.....X.....', '...........'];
-  const h = newProject({ name: 'Beispiel: Herz (Farbe)', w: 11, h: 10 });
+  const hp = newProject({ name: 'Beispiel: Herz (Farbe)' });
+  const h = newPattern({ name: 'Herz', w: 11, h: 10 });
   h.palette = ['#f3e9dc', '#c0392b', '#2d2620'];
   H.forEach((line, i) => { const r = 9 - i; [...line].forEach((ch, c) => h.col[r][c] = ch === 'X' ? 1 : 0); });
-  return [z, h];
+  hp.patterns = [h]; hp.layout = [{ kind: 'pat', pid: h.id }]; hp.updated = Date.now() - 1000;
+  return [pr, hp];
 }
 
 /* ---------- Start ---------- */
 (async function init() {
   try {
     await DB.open();
-    projects = (await DB.all()).map(migrate);
+    const raw = await DB.all();
+    projects = raw.map(migrate);
+    // umgestellte alte Einträge gleich im neuen Format speichern
+    for (let i = 0; i < raw.length; i++) if (!Array.isArray(raw[i].patterns)) await DB.put(projects[i]);
     if (!projects.length && !localStorage.getItem('rw-seeded')) {
       projects = demos();
       for (const p of projects) await DB.put(p);
