@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Reihenweise">
+<meta name="theme-color" content="#f6f1ea">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+<title>Reihenweise</title>
+</head>
+<body>
+
+<!-- ===== Projektliste ===== -->
+<section id="scr-list" class="screen">
+  <header class="bar">
+    <h1>Reihenweise</h1>
+    <div class="sp"></div>
+    <button id="btn-import" class="btn ghost">Importieren</button>
+  </header>
+  <main id="proj-list" class="list"></main>
+  <button id="btn-new" class="fab">+ Neues Muster</button>
+  <input type="file" id="file-import" accept=".json,application/json" hidden>
+</section>
+
+<!-- ===== Editor ===== -->
+<section id="scr-edit" class="screen" hidden>
+  <header class="bar">
+    <button class="btn ghost" data-act="home">‹ Muster</button>
+    <h2 id="edit-title" class="title"></h2>
+    <div class="sp"></div>
+    <button class="btn ghost icon" id="btn-undo" title="Rückgängig">↶</button>
+    <button class="btn ghost" id="btn-tpl">Vorlage</button>
+    <button class="btn ghost icon" id="btn-eset" title="Einstellungen">⚙︎</button>
+    <button class="btn primary" id="btn-toknit">Stricken</button>
+  </header>
+  <div class="chart-wrap" id="edit-wrap"><canvas id="edit-cv"></canvas></div>
+  <footer class="tools">
+    <div class="tool-row" id="tool-mode">
+      <button data-m="pan">✋ Schieben</button>
+      <button data-m="paint">✏️ Malen</button>
+      <button data-m="fill">▤ Ganze Reihe</button>
+    </div>
+    <div class="tool-row scroll" id="tool-sym"></div>
+    <div class="tool-row scroll" id="tool-col"></div>
+  </footer>
+  <input type="color" id="color-pick" class="color-pick">
+</section>
+
+<!-- ===== Strick-Modus ===== -->
+<section id="scr-knit" class="screen" hidden>
+  <header class="bar knitbar">
+    <button class="btn ghost icon" data-act="home">‹</button>
+    <div class="dir" id="knit-dir">
+      <span class="arrow" id="knit-arrow">→</span>
+      <span class="side-lbl" id="knit-side">Hinreihe</span>
+    </div>
+    <div class="rowinfo"><b id="knit-row">Reihe 1</b><small id="knit-sub"></small></div>
+    <div class="sp"></div>
+    <button class="btn ghost icon" id="btn-kedit" title="Muster bearbeiten">✎</button>
+  </header>
+  <div class="knit-main" id="knit-main">
+    <div class="chart-wrap" id="knit-wrap">
+      <canvas id="knit-cv"></canvas>
+      <div id="box" class="box" hidden><div class="box-grip">⠿ ziehen</div><div class="box-rz"></div></div>
+    </div>
+    <aside class="side">
+      <button id="btn-next" class="next"><span class="big">✓</span><span>Reihe<br>fertig</span></button>
+      <button id="btn-prev" class="prev"><span class="big">↩</span><span>zurück</span></button>
+    </aside>
+  </div>
+  <footer class="knit-tools">
+    <div class="seg" id="view-seg">
+      <button data-v="both">Beides</button><button data-v="sym">Symbol</button><button data-v="col">Farbe</button>
+    </div>
+    <button class="btn ghost icon" id="btn-box" title="Rechteck ein/aus">▭</button>
+    <button class="btn ghost icon" id="btn-zout" title="Kleiner">−</button>
+    <button class="btn ghost icon" id="btn-zin" title="Größer">+</button>
+    <button class="btn ghost icon" id="btn-center" title="Zur aktuellen Reihe">◎</button>
+    <button class="btn ghost icon" id="btn-legend" title="Zeichenerklärung">?</button>
+    <button class="btn ghost icon" id="btn-kset" title="Einstellungen">⚙︎</button>
+  </footer>
+  <div id="info" class="info" hidden></div>
+</section>
+
+<div id="toast" class="toast" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>
