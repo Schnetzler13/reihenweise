@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-192.png">
-<link rel="stylesheet" href="style.css?v=7">
+<link rel="stylesheet" href="style.css?v=8">
 <title>Reihenweise</title>
 </head>
 <body>
@@ -21,18 +21,30 @@
   <header class="bar">
     <h1>Reihenweise</h1>
     <div class="sp"></div>
-    <button id="btn-import" class="btn ghost">Importieren</button>
+    <button id="btn-lib" class="btn">Meine Muster</button>
+    <button id="btn-import" class="btn ghost icon" title="Projekt-Datei importieren">⤓</button>
   </header>
   <main id="proj-list" class="list"></main>
   <button id="btn-new" class="fab">+ Neues Projekt</button>
   <input type="file" id="file-import" accept=".json,application/json" hidden>
 </section>
 
+<!-- ===== Meine Muster (Bibliothek) ===== -->
+<section id="scr-lib" class="screen" hidden>
+  <header class="bar">
+    <button class="btn ghost" data-act="home">‹ Projekte</button>
+    <h2 class="title keep">Meine Muster</h2>
+    <div class="sp"></div>
+  </header>
+  <main id="lib-body" class="list"></main>
+  <button id="btn-libnew" class="fab">+ Neues Muster</button>
+</section>
+
 <!-- ===== Projekt (mehrere Muster nebeneinander) ===== -->
 <section id="scr-proj" class="screen" hidden>
   <header class="bar">
     <button class="btn ghost" data-act="home">‹ Projekte</button>
-    <h2 id="proj-title" class="title"></h2>
+    <h2 id="proj-title" class="title keep"></h2>
     <div class="sp"></div>
     <button class="btn ghost icon" id="btn-pset" title="Einstellungen">⚙︎</button>
     <button class="btn primary" id="btn-ptoknit">Stricken</button>
@@ -101,6 +113,6 @@
 </section>
 
 <div id="toast" class="toast" hidden></div>
-<script src="app.js?v=7"></script>
+<script src="app.js?v=8"></script>
 </body>
 </html>

@@ -78,29 +78,50 @@ const DB = {
   db: null,
   open() {
     return new Promise((res, rej) => {
-      const r = indexedDB.open('reihenweise', 1);
-      r.onupgradeneeded = () => r.result.createObjectStore('p', { keyPath: 'id' });
-      r.onsuccess = () => { this.db = r.result; res(); };
+      // Version 2: zusätzlich „lib“ = Meine Muster (Bibliothek)
+      const r = indexedDB.open('reihenweise', 2);
+      r.onupgradeneeded = () => {
+        const db = r.result;
+        if (!db.objectStoreNames.contains('p')) db.createObjectStore('p', { keyPath: 'id' });
+        if (!db.objectStoreNames.contains('lib')) db.createObjectStore('lib', { keyPath: 'id' });
+      };
+      r.onsuccess = () => {
+        this.db = r.result;
+        // eine neuere App-Version will den Speicher umbauen → diese Verbindung freigeben
+        this.db.onversionchange = () => { this.db.close(); this.db = null; toast('Neue Version – bitte App neu öffnen', 6000); };
+        res();
+      };
       r.onerror = () => rej(r.error);
+      r.onblocked = () => toast('Bitte die App überall schließen und neu öffnen (Update)', 6000);
     });
   },
-  tx(mode) { return this.db.transaction('p', mode).objectStore('p'); },
-  all() { return new Promise((res, rej) => { const q = this.tx('readonly').getAll(); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); },
-  put(p) { return new Promise((res, rej) => { const q = this.tx('readwrite').put(p); q.onsuccess = res; q.onerror = () => rej(q.error); }); },
-  del(id) { return new Promise((res, rej) => { const q = this.tx('readwrite').delete(id); q.onsuccess = res; q.onerror = () => rej(q.error); }); },
+  tx(mode, st) {
+    if (!this.db) throw new Error('Speicher nicht bereit – bitte App neu öffnen');
+    return this.db.transaction(st, mode).objectStore(st);
+  },
+  all(st = 'p') { return new Promise((res, rej) => { const q = this.tx('readonly', st).getAll(); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); },
+  put(p, st = 'p') { return new Promise((res, rej) => { const q = this.tx('readwrite', st).put(p); q.onsuccess = res; q.onerror = () => rej(q.error); }); },
+  del(id, st = 'p') { return new Promise((res, rej) => { const q = this.tx('readwrite', st).delete(id); q.onsuccess = res; q.onerror = () => rej(q.error); }); },
 };
 
 let projects = [];
+let library = [];    // „Meine Muster“: gespeicherte Muster, die in jedes Projekt kopiert werden können
 let cur = null;      // aktuelles Projekt (z. B. „Pullover“)
 let curPat = null;   // Muster, das gerade im Editor bearbeitet wird
+let libEdit = false; // true = Editor bearbeitet ein Muster aus „Meine Muster“
 let saveT;
 function saveSoon() {
-  if (!cur) return;
+  if (!cur && !(libEdit && curPat)) return;
   clearTimeout(saveT);
   saveT = setTimeout(saveNow, 400);
 }
 function saveNow() {
   clearTimeout(saveT);
+  if (libEdit && curPat) {
+    curPat.updated = Date.now();
+    DB.put(curPat, 'lib').catch(e => toast('Speichern fehlgeschlagen: ' + e.message, 4000));
+    return;
+  }
   if (!cur) return;
   cur.updated = Date.now();
   DB.put(cur).catch(e => toast('Speichern fehlgeschlagen: ' + e.message, 4000));
@@ -126,6 +147,8 @@ function newProject({ name, round = false, firstWS = false }) {
   };
 }
 const patById = (pr, id) => pr.patterns.find(p => p.id === id);
+// unabhängige Kopie (spätere Änderungen am Original wirken sich nicht aus)
+const copyPattern = p => Object.assign(JSON.parse(JSON.stringify(p)), { id: uid(), ve: null });
 const patUses = (pr, id) => pr.layout.filter(it => it.kind === 'pat' && it.pid === id).length;
 function fixPattern(p) {
   if (!p.ins) p.ins = {};
@@ -905,15 +928,62 @@ class KnitView extends ViewBase {
 let screenNow = 'list';
 function show(name) {
   screenNow = name;
-  for (const s of ['list', 'proj', 'edit', 'knit']) $('#scr-' + s).hidden = s !== name;
+  for (const s of ['list', 'lib', 'proj', 'edit', 'knit']) $('#scr-' + s).hidden = s !== name;
+  if (name === 'lib') { libEdit = true; cur = null; Lib.render(); }
+  if (name === 'proj') libEdit = false;
   $('#info').hidden = true;
   if (name === 'knit') Knit.enter(); else Wake.off();
   if (name === 'edit') Editor.enter();
   if (name === 'proj') Proj.render();
-  if (name === 'list') { saveNow(); cur = null; curPat = null; List.render(); }
+  if (name === 'list') { saveNow(); cur = null; curPat = null; libEdit = false; List.render(); }
 }
 document.querySelectorAll('[data-act=home]').forEach(b => b.onclick = () => show('list'));
-document.querySelectorAll('[data-act=proj]').forEach(b => b.onclick = () => { saveNow(); show('proj'); });
+// Zurück aus dem Editor: zur Bibliothek oder zum Projekt
+document.querySelectorAll('[data-act=proj]').forEach(b => b.onclick = () => { saveNow(); show(libEdit ? 'lib' : 'proj'); });
+
+/* ---------- Meine Muster (Bibliothek) ---------- */
+const Lib = {
+  render() {
+    const el = $('#lib-body');
+    library.sort((a, b) => a.name.localeCompare(b.name, 'de', { numeric: true }));
+    if (!library.length) {
+      el.innerHTML = '<div class="empty">Noch keine Muster gespeichert.<br>Zeichne hier z. B. A.1, A.2, A.3 – im Projekt holst du sie dann mit „+ Aus Meine Muster“.</div>';
+      return;
+    }
+    el.innerHTML = library.map(p => `
+      <div class="card" data-id="${p.id}"><canvas width="152" height="152"></canvas>
+        <div class="meta"><b>${esc(p.name)}</b><small>${p.w} Maschen × ${p.h} Reihen</small></div>
+        <div class="acts"><button class="btn primary" data-a="edit">Bearbeiten</button><button class="btn ghost" data-a="more">⋯</button></div>
+      </div>`).join('');
+    el.querySelectorAll('.card').forEach(card => {
+      const p = library.find(x => x.id === card.dataset.id);
+      patThumb(card.querySelector('canvas'), p);
+      card.querySelector('[data-a=edit]').onclick = () => { curPat = p; libEdit = true; show('edit'); };
+      card.querySelector('[data-a=more]').onclick = () => this.menu(p);
+    });
+  },
+  menu(p) {
+    const s = sheet(`<h3>${esc(p.name)}</h3><div class="menu-list">
+      <button class="btn" data-m="ren">Umbenennen</button>
+      <button class="btn" data-m="dup">Duplizieren</button>
+      <button class="btn danger" data-m="del">Löschen</button>
+      <button class="btn ghost" data-close>Abbrechen</button></div>`);
+    s.root.querySelectorAll('[data-m]').forEach(b => b.onclick = async () => {
+      s.close();
+      const m = b.dataset.m;
+      if (m === 'ren') { const n = await ask('Neuer Name', { input: p.name, ok: 'Speichern' }); if (n && n.trim()) { p.name = n.trim(); await DB.put(p, 'lib'); this.render(); } }
+      if (m === 'dup') { const c = copyPattern(p); c.name = p.name + ' (Kopie)'; library.push(c); await DB.put(c, 'lib'); this.render(); }
+      if (m === 'del' && await ask(`„${p.name}“ aus Meine Muster löschen?`, { text: 'Kopien in deinen Projekten bleiben erhalten.', ok: 'Löschen', danger: true })) {
+        await DB.del(p.id, 'lib'); library = library.filter(x => x.id !== p.id); this.render();
+      }
+    });
+  },
+};
+$('#btn-lib').onclick = () => show('lib');
+$('#btn-libnew').onclick = () => patternDialog('Neues Muster', 'Anlegen & zeichnen', async o => {
+  const p = newPattern(o); library.push(p); await DB.put(p, 'lib');
+  curPat = p; libEdit = true; show('edit');
+}, { name: 'A.' + (library.length + 1), w: 12, h: 8 });
 
 /* ---------- Bildschirm an lassen ---------- */
 const Wake = {
@@ -1103,7 +1173,7 @@ const Proj = {
             <div class="meta"><b>${esc(p.name)}</b><small>${p.w} Maschen × ${p.h} Reihen<br>${patUses(pr, p.id)}× eingesetzt</small></div>
             <div class="acts"><button class="btn primary" data-m="edit">Bearbeiten</button><button class="btn ghost" data-m="more">⋯</button></div>
           </div>`).join('')}</div>
-        <div class="row-btns"><button class="btn primary" id="pj-new">+ Neues Muster</button></div>
+        <div class="row-btns"><button class="btn primary" id="pj-lib">+ Aus „Meine Muster“</button><button class="btn" id="pj-new">+ Neues Muster</button></div>
       </div>`;
     const prev = body.querySelector('.lay-prev canvas');
     if (prev) layoutThumb(prev, pr, { labels: true, maxCell: 12 });
@@ -1122,6 +1192,7 @@ const Proj = {
       saveNow(); curPat = p; show('edit');
     }, { name: 'A.' + (pr.patterns.length + 1), w: 12, h: 8 });
     body.querySelector('#pj-ins').onclick = () => this.insertPicker();
+    body.querySelector('#pj-lib').onclick = () => this.fromLibrary();
     body.querySelector('#pj-plain').onclick = () => plainDialog(null, it => { pr.layout.push(it); pr.vk = null; saveNow(); this.render(); });
   },
   layoutAct(i, a) {
@@ -1142,18 +1213,37 @@ const Proj = {
       pr.layout.push({ kind: 'pat', pid: b.dataset.pid }); pr.vk = null; saveNow(); s.close(); this.render();
     });
   },
+  // Kopie aus „Meine Muster“ ins Projekt holen (ändert sich danach nicht mehr mit)
+  fromLibrary() {
+    const pr = cur;
+    if (!library.length) { toast('„Meine Muster“ ist noch leer – Muster dort anlegen (Startseite → Meine Muster)', 3500); return; }
+    const s = sheet(`<h3>Aus „Meine Muster“</h3><p class="hint">Das Muster wird als Kopie ins Projekt übernommen und rechts angehängt. Spätere Änderungen in „Meine Muster“ verändern dieses Projekt nicht.</p>
+      <div class="cus-list">${library.map(p => `<div class="cus-row"><button class="cus-pick" data-id="${p.id}"><canvas width="88" height="88" style="width:44px;height:44px"></canvas><span><b>${esc(p.name)}</b><small>${p.w} M × ${p.h} Reihen</small></span></button></div>`).join('')}</div>
+      <div class="row-btns"><button class="btn" data-close>Fertig</button></div>`);
+    s.root.querySelectorAll('[data-id]').forEach(b => {
+      const p = library.find(x => x.id === b.dataset.id);
+      patThumb(b.querySelector('canvas'), p);
+      b.onclick = () => {
+        const c = copyPattern(p);
+        pr.patterns.push(c); pr.layout.push({ kind: 'pat', pid: c.id }); pr.vk = null;
+        saveNow(); this.render(); toast(`${p.name} übernommen und rechts angehängt`);
+      };
+    });
+  },
   patMenu(p) {
     const pr = cur;
     const s = sheet(`<h3>${esc(p.name)}</h3><div class="menu-list">
       <button class="btn" data-m="ren">Umbenennen</button>
       <button class="btn" data-m="dup">Duplizieren (als neues Muster)</button>
+      <button class="btn" data-m="lib">In „Meine Muster“ speichern</button>
       <button class="btn danger" data-m="del">Löschen</button>
       <button class="btn ghost" data-close>Abbrechen</button></div>`);
     s.root.querySelectorAll('[data-m]').forEach(b => b.onclick = async () => {
       s.close();
       const m = b.dataset.m;
       if (m === 'ren') { const n = await ask('Neuer Name', { input: p.name, ok: 'Speichern' }); if (n && n.trim()) { p.name = n.trim(); saveNow(); this.render(); } }
-      if (m === 'dup') { const c = JSON.parse(JSON.stringify(p)); Object.assign(c, { id: uid(), name: p.name + ' (Kopie)', ve: null }); pr.patterns.push(c); saveNow(); this.render(); }
+      if (m === 'dup') { const c = copyPattern(p); c.name = p.name + ' (Kopie)'; pr.patterns.push(c); saveNow(); this.render(); }
+      if (m === 'lib') { const c = copyPattern(p); library.push(c); await DB.put(c, 'lib'); toast(`„${p.name}“ in Meine Muster gespeichert`); }
       if (m === 'del' && await ask(`Muster „${p.name}“ löschen?`, { text: `Es wird auch aus der Anordnung entfernt (${patUses(pr, p.id)}×). Das kann nicht rückgängig gemacht werden.`, ok: 'Löschen', danger: true })) {
         pr.patterns = pr.patterns.filter(x => x.id !== p.id);
         pr.layout = pr.layout.filter(it => !(it.kind === 'pat' && it.pid === p.id));
@@ -1343,7 +1433,9 @@ const editView = new EditView($('#edit-wrap'), $('#edit-cv'));
 const Editor = {
   undo: [], snap: null, last: null,
   enter() {
-    $('#edit-title').textContent = `${cur.name} › ${curPat.name}`;
+    $('#edit-title').textContent = libEdit ? `Meine Muster › ${curPat.name}` : `${cur.name} › ${curPat.name}`;
+    $('#btn-toknit').hidden = libEdit;
+    document.querySelector('#scr-edit [data-act=proj]').textContent = libEdit ? '‹ Meine Muster' : '‹ Projekt';
     this.undo = [];
     editView.resize();
     if (!curPat.ve) { editView.fit(); editView.draw(); }
@@ -1689,14 +1781,14 @@ function patternSettings() {
     if (rt === oldH) rt = p.h; // „bis zur letzten Reihe“ wächst mit
     const from = clamp(parseInt(val('#s-rf')) || 1, 1, p.h);
     p.rep = { from, to: clamp(rt, from, p.h), times: val('#s-rm') === '0' ? 0 : clamp(parseInt(val('#s-rn')) || 1, 1, 999) };
-    readGlobal(r); cur.vk = null;
+    readGlobal(r); if (cur) cur.vk = null;
     saveNow(); s.close(); refresh();
   };
 }
 function refresh() {
   if (screenNow === 'knit') Knit.enter();
   if (screenNow === 'proj') Proj.render();
-  if (screenNow === 'edit') { $('#edit-title').textContent = `${cur.name} › ${curPat.name}`; if (!curPat.ve) editView.fit(); editView.resize(); }
+  if (screenNow === 'edit') { $('#edit-title').textContent = libEdit ? `Meine Muster › ${curPat.name}` : `${cur.name} › ${curPat.name}`; if (!curPat.ve) editView.fit(); editView.resize(); }
 }
 
 /* ---------- Beispiele beim ersten Start ---------- */
@@ -1729,6 +1821,7 @@ function demos() {
     await DB.open();
     const raw = await DB.all();
     projects = raw.map(migrate);
+    library = (await DB.all('lib')).map(fixPattern);
     // umgestellte alte Einträge gleich im neuen Format speichern
     for (let i = 0; i < raw.length; i++) if (!Array.isArray(raw[i].patterns)) await DB.put(projects[i]);
     if (!projects.length && !localStorage.getItem('rw-seeded')) {
