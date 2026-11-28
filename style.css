@@ -64,6 +64,12 @@ button { font: inherit; color: inherit; }
 .sec .hint { color: var(--mute); font-size: 13px; margin: 0 0 10px; }
 .lay-prev { background: var(--bg); border-radius: 12px; padding: 8px; margin-bottom: 10px; overflow-x: auto; }
 .lay-prev canvas { display: block; }
+.lay-prev canvas { cursor: pointer; }
+.off-ctl { margin-bottom: 10px; }
+.off-box { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; background: #fff3ee; border: 2px solid var(--accent);
+  border-radius: 12px; padding: 6px 8px 6px 12px; }
+.off-box span { flex: 1; min-width: 140px; }
+.off-box .btn[data-o="1"], .off-box .btn[data-o="-1"] { width: 48px; font-size: 20px; padding: 6px 0; }
 .lay-list { display: flex; flex-direction: column; gap: 6px; }
 .lay-item { display: flex; align-items: center; gap: 6px; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 6px 6px 6px 12px; }
 .lay-item .nm { flex: 1; min-width: 0; }
@@ -91,9 +97,27 @@ button { font: inherit; color: inherit; }
 #tool-mode button { flex: 1; font-size: 14px; height: 38px; }
 .tool-row button.on { border-color: var(--sel); box-shadow: inset 0 0 0 2px var(--sel); background: #fff; }
 .tool-row canvas { width: 30px; height: 30px; pointer-events: none; }
+/* Großer Bildschirm (Laptop/iPad quer): alle Werkzeuge sichtbar, Leiste bricht um statt zu scrollen */
+@media (min-width: 760px) {
+  .tool-row.scroll { flex-wrap: wrap; overflow: visible; }
+}
 .swatch { width: 44px; padding: 0 !important; }
 .swatch i { width: 28px; height: 28px; border-radius: 7px; border: 1px solid rgba(0,0,0,.2); display: block; }
 .color-pick { position: fixed; left: -100px; top: 0; width: 1px; height: 1px; opacity: 0; }
+/* Größe-Dialog */
+.sz-row { display: flex; align-items: center; gap: 8px; padding: 8px 0 2px; }
+.sz-row span { flex: 1; font-weight: 600; }
+.sz-row .btn { width: 46px; height: 42px; font-size: 22px; padding: 0; }
+.sheet .sz-row input { font: inherit; width: 80px; text-align: center; padding: 8px; border: 1px solid var(--line); border-radius: 10px; }
+/* eigene Farbwahl */
+.cp-prev { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
+.cp-prev i { width: 54px; height: 54px; border-radius: 12px; border: 1px solid rgba(0,0,0,.2); display: block; }
+.sheet .cp-prev input { font: inherit; width: 120px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; text-transform: uppercase; }
+.sheet label input.cp-range { -webkit-appearance: none; appearance: none; width: 100%; height: 26px; border-radius: 13px; border: 1px solid rgba(0,0,0,.15); margin: 4px 0; }
+.cp-range::-webkit-slider-thumb { -webkit-appearance: none; width: 26px; height: 26px; border-radius: 50%; background: #fff; border: 3px solid #2d2620; box-shadow: 0 1px 4px rgba(0,0,0,.3); cursor: pointer; }
+.cp-range::-moz-range-thumb { width: 22px; height: 22px; border-radius: 50%; background: #fff; border: 3px solid #2d2620; cursor: pointer; }
+.cp-presets { display: grid; grid-template-columns: repeat(10, 1fr); gap: 6px; }
+.cp-presets button { aspect-ratio: 1; border-radius: 8px; border: 1px solid rgba(0,0,0,.2); cursor: pointer; }
 
 /* ---------- Strick-Modus ---------- */
 .knitbar { gap: 10px; }
