@@ -325,13 +325,13 @@ function extSym(p, r, c) {
    Jedes Muster bekommt Platz für seine Breite plus zugenommene Maschen links/rechts. */
 function knitLayout(pr, n) {
   const segs = []; let x = 0;
-  for (const it of pr.layout) {
-    if (it.kind === 'plain') { segs.push({ it, start: x, x0: x, end: x + it.n }); x += it.n; continue; }
-    const p = patById(pr, it.pid); if (!p) continue;
+  pr.layout.forEach((it, idx) => {
+    if (it.kind === 'plain') { segs.push({ it, idx, start: x, x0: x, end: x + it.n }); x += it.n; return; }
+    const p = patById(pr, it.pid); if (!p) return;
     const off = it.off || 0, m = absMask(p, n, off), start = x;
     x += m.extL; const x0 = x; x += p.w + m.extR;
-    segs.push({ it, p, m, off, start, x0, end: x });
-  }
+    segs.push({ it, idx, p, m, off, start, x0, end: x });
+  });
   return { segs, total: x };
 }
 // echte Maschen einer Reihe, von links nach rechts (globale Spalten)
@@ -743,7 +743,12 @@ class ViewBase {
       pts.delete(e.pointerId);
       if (g && g.type === 'one') {
         if (g.paint) Editor.strokeEnd();
-        else if (!g.moved && Date.now() - g.t0 < 450 && !this.isEdit) Knit.tap(this.hit(q.x, q.y));
+        else if (!g.moved && Date.now() - g.t0 < 450 && !this.isEdit) {
+          // Doppelklick/Doppeltipp (selbst erkannt, klappt mit Maus und Finger)
+          const now = Date.now(), lt = this.lastTap;
+          if (lt && now - lt.t < 400 && Math.hypot(q.x - lt.x, q.y - lt.y) < 25) { this.lastTap = null; Knit.dbl(this.hit(q.x, q.y)); }
+          else { this.lastTap = { t: now, x: q.x, y: q.y }; Knit.tap(this.hit(q.x, q.y)); }
+        }
       }
       if (pts.size === 0) { g = null; saveSoon(); }
       else if (g && g.type === 'pinch') g = { type: 'none' };
@@ -992,6 +997,18 @@ class KnitView extends ViewBase {
     ctx.fillStyle = 'rgba(246,241,234,.5)'; ctx.fillRect(fx - cs, gTop - 2, fw + 2 * cs, ay - gTop + 2);
     ctx.fillStyle = 'rgba(246,241,234,.82)'; ctx.fillRect(fx - cs, ay + cs, fw + 2 * cs, gBot - ay - cs + 2);
     ctx.lineWidth = 3.5; ctx.strokeStyle = '#e4572e'; ctx.strokeRect(fx - 2, ay - 2, fw + 4, cs + 4);
+    // per Doppelklick ausgewähltes Muster (zum Hoch-/Runterschieben): kräftig umrahmt
+    const selSg = lay.segs.find(s => s.idx === Knit.sel && s.p);
+    if (selSg) {
+      const x0 = this.colX(selSg.start), w = (selSg.end - selSg.start) * cs, y0 = Math.max(gTop, M.t - 4), y1 = Math.min(gBot, this.H);
+      ctx.fillStyle = 'rgba(45,106,138,.10)'; ctx.fillRect(x0, y0, w, y1 - y0);
+      ctx.lineWidth = 3; ctx.strokeStyle = '#2d6a8a'; ctx.setLineDash([10, 6]); ctx.strokeRect(x0 - 1.5, y0, w + 3, y1 - y0); ctx.setLineDash([]);
+      // Start (Musterreihe 1) markieren
+      for (let dd = dLo; dd <= dHi; dd++) {
+        const rr = rowAtOff(selSg.p, dd, selSg.off);
+        if (rr.r === 0 && rr.sat === 0) { ctx.fillStyle = '#2d6a8a'; ctx.fillRect(x0, this.rowY(dd) + cs - 2, w, 4); }
+      }
+    }
     // Schildchen über der aktiven Reihe: welches Muster, welche Musterreihe
     if (lay.segs.some(s => s.p)) {
       ctx.font = `bold 11px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -1393,8 +1410,15 @@ const Proj = {
 $('#btn-pset').onclick = () => projectSettings();
 // Pfeiltasten am Laptop: ausgewähltes Muster hoch/runter verschieben
 document.addEventListener('keydown', e => {
-  if (screenNow !== 'proj' || Proj.sel < 0 || document.querySelector('.sheet-bg')) return;
-  if (e.target.matches && e.target.matches('input, textarea, select')) return;
+  if (document.querySelector('.sheet-bg') || (e.target.matches && e.target.matches('input, textarea, select'))) return;
+  // Strick-Ansicht: per Doppelklick gewähltes Muster verschieben
+  if (screenNow === 'knit' && Knit.sel >= 0) {
+    if (e.key === 'ArrowUp') { e.preventDefault(); Knit.shift(1); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); Knit.shift(-1); }
+    else if (e.key === 'Escape' || e.key === 'Enter') { Knit.sel = -1; Knit.selUI(); knitView.draw(); }
+    return;
+  }
+  if (screenNow !== 'proj' || Proj.sel < 0) return;
   if (e.key === 'ArrowUp') { e.preventDefault(); Proj.shift(1); }
   else if (e.key === 'ArrowDown') { e.preventDefault(); Proj.shift(-1); }
   else if (e.key === 'Escape') { Proj.sel = -1; Proj.drawPreview(); }
@@ -1407,6 +1431,7 @@ const Knit = {
   enter() {
     const pr = cur;
     invalidateMasks(pr); // Muster können im Editor geändert worden sein
+    this.sel = -1; this.selUI();
     $('#knit-main').classList.toggle('left', SET.btnLeft);
     knitView.resize();
     if (!pr.vk) knitView.fit();
@@ -1509,6 +1534,38 @@ const Knit = {
     const ci = p.col[r][c];
     if (ci >= 0 && p.palette[ci]) html += `<br><small>Farbe: <span style="display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;border:1px solid #fff;background:${p.palette[ci]}"></span> Farbe ${ci + 1}</small>`;
     say(html);
+  },
+  /* Doppelklick auf ein Muster → mit ▲ ▼ (oder Pfeiltasten) direkt hier hoch/runter verschieben */
+  sel: -1,
+  dbl(h) {
+    if (!h) return;
+    const sg = knitView.lay && knitView.lay.segs.find(s => h.gc >= s.start && h.gc < s.end);
+    $('#info').hidden = true;
+    this.sel = sg && sg.p ? sg.idx : -1;
+    this.selUI(); knitView.draw();
+  },
+  shift(d) {
+    const pr = cur, it = pr.layout[this.sel];
+    if (!it || it.kind !== 'pat') return;
+    it.off = d === null ? 0 : clamp((it.off || 0) + d, -500, 500);
+    invalidateMasks(pr); saveSoon();
+    this.selUI(); this.update();
+  },
+  selUI() {
+    const pr = cur, box = $('#off-knit'), it = pr.layout[this.sel];
+    if (!it || it.kind !== 'pat') { this.sel = -1; box.hidden = true; return; }
+    const p = patById(pr, it.pid);
+    box.hidden = false;
+    box.innerHTML = `<span><b>${esc(p.name)}</b> ${offText(it) || 'startet in Reihe 1'}</span>
+      <button class="btn" data-o="1" title="Hoch – später beginnen (Pfeiltaste ↑)">▲</button>
+      <button class="btn" data-o="-1" title="Runter – früher beginnen (Pfeiltaste ↓)">▼</button>
+      ${it.off ? '<button class="btn ghost" data-o="0">Zurück auf 1</button>' : ''}
+      <button class="btn primary" data-o="x">Fertig</button>`;
+    box.querySelectorAll('[data-o]').forEach(b => b.onclick = () => {
+      const o = b.dataset.o;
+      if (o === 'x') { this.sel = -1; this.selUI(); knitView.draw(); return; }
+      this.shift(o === '0' ? null : +o);
+    });
   },
   /* Rechteck-Lesehilfe */
   box() {
