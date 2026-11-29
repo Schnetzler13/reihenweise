@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-192.png">
-<link rel="stylesheet" href="style.css?v=10">
+<link rel="stylesheet" href="style.css?v=11b">
 <title>Reihenweise</title>
 </head>
 <body>
@@ -87,6 +87,7 @@
     </div>
     <div class="rowinfo"><b id="knit-row">Reihe 1</b><small id="knit-sub"></small></div>
     <div class="sp"></div>
+    <button class="btn ghost brush" id="btn-kbrush" title="Einzelne Kästchen ändern – nur in dieser Reihe (z. B. Ab-/Zunahmen für den Pullover)">🖌 Ändern</button>
     <button class="btn ghost icon" id="btn-kedit" title="Projekt bearbeiten">✎</button>
   </header>
   <div class="knit-main" id="knit-main">
@@ -94,6 +95,7 @@
       <canvas id="knit-cv"></canvas>
       <div id="box" class="box" hidden><div class="box-grip">⠿ ziehen</div><div class="box-rz"></div></div>
       <div id="off-knit" class="off-knit" hidden></div>
+      <div id="kedit-bar" class="kedit-bar" hidden></div>
     </div>
     <aside class="side">
       <button id="btn-next" class="next"><span class="big">✓</span><span>Reihe<br>fertig</span></button>
@@ -115,6 +117,6 @@
 </section>
 
 <div id="toast" class="toast" hidden></div>
-<script src="app.js?v=10"></script>
+<script src="app.js?v=11b"></script>
 </body>
 </html>

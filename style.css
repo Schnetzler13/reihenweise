@@ -90,7 +90,7 @@ button { font: inherit; color: inherit; }
 
 /* ---------- Diagramm ---------- */
 .chart-wrap { position: relative; flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
-.chart-wrap canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
+.chart-wrap > canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
 
 /* ---------- Editor-Werkzeuge ---------- */
 .tools { flex: none; border-top: 1px solid var(--line); background: var(--card);
@@ -229,3 +229,19 @@ button { font: inherit; color: inherit; }
 }
 
 .bar .title.keep { display: block; }
+
+/* Pinsel-Modus in der Strick-Ansicht */
+.btn.brush { font-size: 15px; padding: 7px 12px; border: 2px solid var(--line); }
+.btn.brush.on { background: #e4572e; border-color: #e4572e; color: #fff; }
+.kedit-bar { position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 4; background: #fff; border: 2px solid #e4572e;
+  border-radius: 14px; padding: 8px; box-shadow: 0 6px 24px rgba(0,0,0,.18); }
+.kedit-hint { font-size: 13px; color: var(--ink); margin: 0 4px 6px; }
+.kedit-tools { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; }
+.kedit-tools .sp { flex: 1; }
+.kedit-tools button { border: 2px solid var(--line); background: var(--bg); border-radius: 10px; height: 42px; min-width: 42px;
+  padding: 0 8px; display: flex; align-items: center; justify-content: center; cursor: pointer; font: inherit; }
+.kedit-tools button canvas { width: 28px; height: 28px; pointer-events: none; }
+.kedit-tools button.on { border-color: #e4572e; box-shadow: inset 0 0 0 2px #e4572e; background: #fff; }
+.kedit-tools button.done { background: #e4572e; border-color: #e4572e; color: #fff; font-weight: 600; padding: 0 16px; }
+.knit-main.editing #knit-wrap canvas { cursor: crosshair; }
+@media (max-width: 520px) { .btn.brush { padding: 6px 8px; font-size: 13px; } .kedit-hint { display: none; } }

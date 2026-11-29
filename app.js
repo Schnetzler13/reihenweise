@@ -183,6 +183,7 @@ function migrate(o) {
   if (Array.isArray(o.patterns)) {
     o.patterns.forEach(fixPattern);
     if (!Array.isArray(o.layout)) o.layout = o.patterns.map(p => ({ kind: 'pat', pid: p.id }));
+    o.layout.forEach(it => { if (!it.id) it.id = uid(); });
     if (o.abs == null) o.abs = 0;
     return o;
   }
@@ -272,17 +273,37 @@ function insByRow(p) {
   for (const k in p.ins || {}) { const [r, c] = k.split(',').map(Number); (m[r] = m[r] || []).push(c); }
   return m;
 }
-function edgeMaskSeq(p, n, rowOf, wsOf) {
-  const L = new Array(n).fill(0), R = new Array(n).fill(0), ins = insByRow(p);
+/* Einzeländerungen im Projekt (Pinsel in der Strick-Ansicht) – gelten nur in genau dieser Reihe,
+   das gezeichnete Muster bleibt unverändert.
+   pr.edits[itemId] = { s: { "d,c": Symbol }, y: { "d,c": 1 } }   d = Reihe gesamt (0 = Reihe 1), c = Spalte im Muster */
+const itemEdits = (pr, it) => (pr && pr.edits && it && pr.edits[it.id]) || null;
+function ensureEdits(pr, it) {
+  if (!pr.edits) pr.edits = {};
+  if (!pr.edits[it.id]) pr.edits[it.id] = { s: {}, y: {} };
+  return pr.edits[it.id];
+}
+function editsByRow(ed) {
+  const s = {}, y = {};
+  if (ed) {
+    for (const k in ed.s) { const [d, c] = k.split(',').map(Number); (s[d] = s[d] || {})[c] = ed.s[k]; }
+    for (const k in ed.y) { const [d, c] = k.split(',').map(Number); (y[d] = y[d] || []).push(c); }
+  }
+  return { s, y };
+}
+function edgeMaskSeq(p, n, rowOf, wsOf, ed = null) {
+  const L = new Array(n).fill(0), R = new Array(n).fill(0), ins = insByRow(p), E = editsByRow(ed);
   let extL = 0, extR = 0;
   for (let i = 0; i < n - 1; i++) {
-    const r = rowOf(i);
+    const r = rowOf(i), a = L[i], b = p.w - R[i], o = E.s[i];
     let net = 0;
-    for (let c = Math.max(0, L[i]); c < Math.min(p.w, p.w - R[i]); c++) {
+    for (let c = a; c < b; c++) {
+      if (o && o[c] !== undefined) { net += DELTA[o[c]] || 0; continue; }   // Einzeländerung
+      if (c < 0 || c >= p.w) continue;                                      // zugenommene Masche (V/Ω)
       const s = p.sym[r][c];
       net += s === 'cable' ? spanDelta(p, r + ',' + c) : (DELTA[s] || 0);
     }
-    for (const c of ins[r] || []) if (c >= Math.max(0, L[i]) && c <= Math.min(p.w, p.w - R[i])) net++;
+    for (const c of ins[r] || []) if (c >= Math.max(0, a) && c <= Math.min(p.w, b)) net++;
+    for (const c of E.y[i] || []) if (c >= a && c <= b) net++;
     let l = L[i], rr = R[i];
     const ws = wsOf(i);
     for (; net < 0; net++) { if (p.w - l - rr <= 1) break; if (ws) l++; else rr++; }
@@ -294,21 +315,18 @@ function edgeMaskSeq(p, n, rowOf, wsOf) {
 }
 // Editor: nur das gezeichnete Muster
 const edgeMask = p => edgeMaskSeq(p, p.h, r => r, r => chartRowWS(p, r));
-// Strick-Modus: über alle gestrickten Reihen hinweg, auch über Mustersätze hinaus
-// off = Startversatz des eingesetzten Musters (eigene Maske je Versatz)
-const absCache = new WeakMap();
-function absMask(p, n, off = 0) {
-  let byOff = absCache.get(p);
-  if (!byOff) { byOff = {}; absCache.set(p, byOff); }
-  let m = byOff[off];
-  if (!m || m.n < n) {
-    const N = Math.max(n, m ? m.n * 2 : 0, 64);
-    m = edgeMaskSeq(p, N, i => rowAtOff(p, i, off).r, i => wsOfAbs(cur, i));
-    m.n = N; byOff[off] = m;
+// Strick-Modus: Maske je eingesetztem Element (Versatz + Einzeländerungen), über alle Reihen hinweg
+const maskCache = new WeakMap();
+function itemMask(pr, it, p, n) {
+  let m = maskCache.get(it);
+  if (!m || m.n < n || m.p !== p) {
+    const N = Math.max(n, m && m.p === p ? m.n * 2 : 0, 64), off = it.kind === 'pat' ? (it.off || 0) : 0;
+    m = edgeMaskSeq(p, N, i => rowAtOff(p, i, off).r, i => wsOfAbs(pr, i), itemEdits(pr, it));
+    m.n = N; m.p = p; maskCache.set(it, m);
   }
   return m;
 }
-const invalidateMasks = pr => pr && pr.patterns.forEach(p => absCache.delete(p));
+const invalidateMasks = pr => pr && pr.layout.forEach(it => maskCache.delete(it));
 const masked = (m, p, i, c) => c < m.L[i] || c >= p.w - m.R[i];
 function stitchCount(p, m, i, r = i) {
   let n = 0;
@@ -320,28 +338,45 @@ function extSym(p, r, c) {
   const s = p.sym[r][c < 0 ? 0 : p.w - 1];
   return s === 'p' || s === 'k' ? s : 'k';
 }
+// Zwischenmaschen („3 M links“) als kleines 1-Reihen-Muster – so gelten Ab-/Zunahmen auch dort
+const plainCache = new WeakMap();
+function plainPat(it) {
+  let p = plainCache.get(it);
+  if (!p || p.w !== it.n || p.sym[0][0] !== it.s) {
+    p = { id: 'plain:' + it.id, name: plainName(it), plain: true, w: it.n, h: 1,
+      sym: [Array(it.n).fill(it.s)], col: [Array(it.n).fill(-1)], cab: {}, ins: {}, palette: [], rep: { from: 1, to: 1, times: 0 } };
+    plainCache.set(it, p);
+  }
+  return p;
+}
 
 /* Anordnung im Strick-Modus: Muster und Zwischenmaschen nebeneinander (globale Spalten).
-   Jedes Muster bekommt Platz für seine Breite plus zugenommene Maschen links/rechts. */
+   Jedes Element bekommt Platz für seine Breite plus zugenommene Maschen links/rechts. */
 function knitLayout(pr, n) {
   const segs = []; let x = 0;
   pr.layout.forEach((it, idx) => {
-    if (it.kind === 'plain') { segs.push({ it, idx, start: x, x0: x, end: x + it.n }); x += it.n; return; }
-    const p = patById(pr, it.pid); if (!p) return;
-    const off = it.off || 0, m = absMask(p, n, off), start = x;
+    if (!it.id) it.id = uid();
+    const plain = it.kind === 'plain';
+    const p = plain ? plainPat(it) : patById(pr, it.pid); if (!p) return;
+    const off = plain ? 0 : (it.off || 0), m = itemMask(pr, it, p, n), start = x;
     x += m.extL; const x0 = x; x += p.w + m.extR;
-    segs.push({ it, idx, p, m, off, start, x0, end: x });
+    segs.push({ it, idx, p, m, off, plain, ed: itemEdits(pr, it), start, x0, end: x });
   });
   return { segs, total: x };
+}
+// Symbol an Reihe d / Spalte c eines Elements (Einzeländerung vor Muster)
+function segSym(sg, d, c, r = rowAtOff(sg.p, d, sg.off).r) {
+  const o = sg.ed && sg.ed.s[d + ',' + c];
+  if (o !== undefined) return o;
+  return c < 0 || c >= sg.p.w ? extSym(sg.p, r, c) : sg.p.sym[r][c];
 }
 // echte Maschen einer Reihe, von links nach rechts (globale Spalten)
 function rowStitchCols(lay, d) {
   const cols = [];
   for (const s of lay.segs) {
-    if (!s.p) { for (let k = 0; k < s.it.n; k++) cols.push(s.start + k); continue; }
     const r = rowAtOff(s.p, d, s.off).r, L = s.m.L[d], R = s.m.R[d];
     for (let c = L; c < s.p.w - R; c++) {
-      if (c >= 0 && c < s.p.w && s.p.sym[r][c] === 'ns') continue;
+      if (segSym(s, d, c, r) === 'ns') continue;
       cols.push(s.x0 + c);
     }
   }
@@ -743,6 +778,7 @@ class ViewBase {
       pts.delete(e.pointerId);
       if (g && g.type === 'one') {
         if (g.paint) Editor.strokeEnd();
+        else if (!g.moved && Date.now() - g.t0 < 450 && !this.isEdit && Knit.editing) Knit.paint(this.hit(q.x, q.y));
         else if (!g.moved && Date.now() - g.t0 < 450 && !this.isEdit) {
           // Doppelklick/Doppeltipp (selbst erkannt, klappt mit Maus und Finger)
           const now = Date.now(), lt = this.lastTap;
@@ -920,28 +956,31 @@ class KnitView extends ViewBase {
     ctx.save();
     ctx.beginPath(); ctx.rect(M.l, M.t, this.cw, this.ch); ctx.clip();
     // Zellen
-    const spans = [];
+    const spans = [], edits = [];
     for (let dd = dLo; dd <= dHi; dd++) {
       const y = this.rowY(dd), wsRow = ws && dd === active;
       for (const sg of lay.segs) {
         if (sg.end <= gc0 || sg.start > gc1) continue;
         const a = Math.max(sg.start, gc0), b = Math.min(sg.end - 1, gc1);
-        if (!sg.p) {                                    // Zwischenmaschen
-          for (let gc = a; gc <= b; gc++) {
-            const x = this.colX(gc);
-            ctx.fillStyle = '#ffffff'; ctx.fillRect(x, y, cs, cs);
-            if (view !== 'col') drawGlyph(ctx, wsRow ? SYM[sg.it.s].ws : sg.it.s, x, y, cs, '#2d2620');
-          }
-          continue;
-        }
-        const p = sg.p, r = rowAtOff(p, dd, sg.off).r, m = sg.m;
+        const p = sg.p, r = rowAtOff(p, dd, sg.off).r, m = sg.m, o = sg.ed && sg.ed.s;
         for (let gc = a; gc <= b; gc++) {
-          const c = gc - sg.x0, x = this.colX(gc);
+          const c = gc - sg.x0, x = this.colX(gc), ov = o ? o[dd + ',' + c] : undefined;
           if (c < 0 || c >= p.w) {                      // Platz für Zunahmen
-            if (!masked(m, p, dd, c)) { const s = extSym(p, r, c); drawExtCell(ctx, x, y, cs, wsRow ? SYM[s].ws : s, view); }
+            if (!masked(m, p, dd, c)) {
+              const s = ov !== undefined ? ov : extSym(p, r, c);
+              drawExtCell(ctx, x, y, cs, wsRow ? SYM[s].ws : s, view);
+              if (ov !== undefined) edits.push([x, y]);
+            }
             continue;
           }
           if (masked(m, p, dd, c)) continue;
+          if (ov !== undefined) {                       // Einzeländerung (Pinsel) – nur in dieser Reihe
+            const bg = ov === 'ns' ? '#b9b2aa' : cellBg(p, r, c, view);
+            ctx.fillStyle = bg; ctx.fillRect(x, y, cs, cs);
+            if (view !== 'col' && ov !== 'ns') drawGlyph(ctx, wsRow ? SYM[ov].ws : ov, x, y, cs, inkFor(bg));
+            edits.push([x, y]);
+            continue;
+          }
           const s = p.sym[r][c];
           if (s === 'cov') {
             if (gc === a) { let cc = c; while (cc > 0 && p.sym[r][cc] === 'cov') cc--; if (p.sym[r][cc] === 'cable') spans.push([this.colX(sg.x0 + cc), y, p.cab[r + ',' + cc], cellBg(p, r, cc, view)]); }
@@ -964,7 +1003,6 @@ class KnitView extends ViewBase {
     for (let dd = dLo; dd <= dHi; dd++) {
       const y = this.rowY(dd);
       for (const sg of lay.segs) {
-        if (!sg.p) continue;
         const p = sg.p, L = sg.m.L[dd], R = sg.m.R[dd];
         if (L > 0) drawHatch(ctx, this.colX(sg.x0), y, L * cs, cs);
         if (R > 0) drawHatch(ctx, this.colX(sg.x0 + p.w - R), y, R * cs, cs);
@@ -980,7 +1018,7 @@ class KnitView extends ViewBase {
     ctx.strokeStyle = '#2d2620'; ctx.lineWidth = 1.5; ctx.stroke(); ctx.lineWidth = 1;
     ctx.beginPath();
     for (const sg of lay.segs) {
-      if (!sg.p) continue;
+      if (sg.plain) continue;
       for (let dd = Math.max(1, dLo); dd <= dHi + 1; dd++) {
         if (rowAtOff(sg.p, dd, sg.off).r !== rowAtOff(sg.p, dd - 1, sg.off).r + 1) { const y = Math.round(this.rowY(dd - 1)) + .5; ctx.moveTo(this.colX(sg.start), y); ctx.lineTo(this.colX(sg.end), y); }
       }
@@ -988,17 +1026,22 @@ class KnitView extends ViewBase {
     ctx.strokeStyle = '#2d6a8a'; ctx.lineWidth = 2.5; ctx.setLineDash([8, 5]); ctx.stroke(); ctx.setLineDash([]); ctx.lineWidth = 1;
     // Umschläge
     for (const sg of lay.segs) {
-      if (!sg.p) continue;
-      const insR = insByRow(sg.p);
-      for (let dd = dLo; dd <= dHi; dd++) for (const c of insR[rowAtOff(sg.p, dd, sg.off).r] || []) drawIns(ctx, this.colX(sg.x0 + c), this.rowY(dd) + cs / 2, cs);
+      const insR = insByRow(sg.p), ey = sg.ed ? editsByRow(sg.ed).y : {};
+      for (let dd = dLo; dd <= dHi; dd++) {
+        for (const c of insR[rowAtOff(sg.p, dd, sg.off).r] || []) drawIns(ctx, this.colX(sg.x0 + c), this.rowY(dd) + cs / 2, cs);
+        for (const c of ey[dd] || []) { drawIns(ctx, this.colX(sg.x0 + c), this.rowY(dd) + cs / 2, cs); edits.push([this.colX(sg.x0 + c) - cs / 2, this.rowY(dd)]); }
+      }
     }
+    // Einzeländerungen markieren: kleines oranges Dreieck oben rechts im Kästchen
+    ctx.fillStyle = '#e4572e';
+    for (const [x, y] of edits) { ctx.beginPath(); ctx.moveTo(x + cs, y); ctx.lineTo(x + cs, y + cs * .38); ctx.lineTo(x + cs - cs * .38, y); ctx.closePath(); ctx.fill(); }
     // Blass machen: fertig = stark, kommend = leicht; aktive Reihe kräftig umrandet
     const ay = this.rowY(active);
     ctx.fillStyle = 'rgba(246,241,234,.5)'; ctx.fillRect(fx - cs, gTop - 2, fw + 2 * cs, ay - gTop + 2);
     ctx.fillStyle = 'rgba(246,241,234,.82)'; ctx.fillRect(fx - cs, ay + cs, fw + 2 * cs, gBot - ay - cs + 2);
     ctx.lineWidth = 3.5; ctx.strokeStyle = '#e4572e'; ctx.strokeRect(fx - 2, ay - 2, fw + 4, cs + 4);
     // per Doppelklick ausgewähltes Muster (zum Hoch-/Runterschieben): kräftig umrahmt
-    const selSg = lay.segs.find(s => s.idx === Knit.sel && s.p);
+    const selSg = lay.segs.find(s => s.idx === Knit.sel && !s.plain);
     if (selSg) {
       const x0 = this.colX(selSg.start), w = (selSg.end - selSg.start) * cs, y0 = Math.max(gTop, M.t - 4), y1 = Math.min(gBot, this.H);
       ctx.fillStyle = 'rgba(45,106,138,.10)'; ctx.fillRect(x0, y0, w, y1 - y0);
@@ -1010,10 +1053,10 @@ class KnitView extends ViewBase {
       }
     }
     // Schildchen über der aktiven Reihe: welches Muster, welche Musterreihe
-    if (lay.segs.some(s => s.p)) {
+    if (lay.segs.some(s => !s.plain)) {
       ctx.font = `bold 11px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       for (const sg of lay.segs) {
-        if (!sg.p) continue;
+        if (sg.plain) continue;
         const r = rowAtOff(sg.p, active, sg.off).r, wPx = (sg.end - sg.start) * cs;
         let t = `${sg.p.name} ${r + 1}/${sg.p.h}`;
         if (ctx.measureText(t).width > wPx - 6) t = `${r + 1}/${sg.p.h}`;
@@ -1411,6 +1454,7 @@ $('#btn-pset').onclick = () => projectSettings();
 // Pfeiltasten am Laptop: ausgewähltes Muster hoch/runter verschieben
 document.addEventListener('keydown', e => {
   if (document.querySelector('.sheet-bg') || (e.target.matches && e.target.matches('input, textarea, select'))) return;
+  if (screenNow === 'knit' && Knit.editing && e.key === 'Escape') { Knit.toggleEdit(false); return; }
   // Strick-Ansicht: per Doppelklick gewähltes Muster verschieben
   if (screenNow === 'knit' && Knit.sel >= 0) {
     if (e.key === 'ArrowUp') { e.preventDefault(); Knit.shift(1); }
@@ -1432,6 +1476,7 @@ const Knit = {
     const pr = cur;
     invalidateMasks(pr); // Muster können im Editor geändert worden sein
     this.sel = -1; this.selUI();
+    this.eundo = []; this.toggleEdit(false);
     $('#knit-main').classList.toggle('left', SET.btnLeft);
     knitView.resize();
     if (!pr.vk) knitView.fit();
@@ -1446,7 +1491,7 @@ const Knit = {
     $('#knit-dir').classList.toggle('ws', ws);
     $('#knit-row').textContent = `${pr.round ? 'Runde' : 'Reihe'} ${pr.abs + 1}`;
     const lay = knitLayout(pr, pr.abs + 3), sub = [`${rowStitchCols(lay, pr.abs).length} M`];
-    const pats = lay.segs.filter(s => s.p);
+    const pats = lay.segs.filter(s => !s.plain);
     if (new Set(pats.map(s => s.p.id)).size === 1) {
       const p = pats[0].p, { r, sat } = rowAtOff(p, pr.abs, pats[0].off);
       sub.push(`Muster ${r + 1}/${p.h}`);
@@ -1494,33 +1539,31 @@ const Knit = {
       clearTimeout(this.infoT); this.infoT = setTimeout(() => info.hidden = true, 7000);
     };
     const RW = `${pr.round ? 'Runde' : 'Reihe'} ${dd + 1}`;
-    // Umschlag auf einer Linie?
+    // Umschlag auf einer Linie (aus dem Muster oder als Einzeländerung)?
     if (h.nearLine) for (const sg of lay.segs) {
-      if (!sg.p || h.bx < sg.start || h.bx > sg.end) continue;
+      if (h.bx < sg.start || h.bx > sg.end) continue;
       const r = rowAtOff(sg.p, dd, sg.off).r, c = h.bx - sg.x0;
-      if (sg.p.ins[r + ',' + c]) return say(`<b>${RW}</b> <small>· ${esc(sg.p.name)} Reihe ${r + 1}</small><br><span class="g">O</span> Umschlag zwischen zwei Maschen: ${SYM.yo.how}.<br><small>Ab der nächsten Reihe ist dadurch am Rand dieses Musters eine Masche mehr.</small>`);
+      const own = sg.ed && sg.ed.y[dd + ',' + c];
+      if (sg.p.ins[r + ',' + c] || own) return say(`<b>${RW}</b> <small>· ${esc(sg.p.name)}</small><br><span class="g">O</span> Umschlag zwischen zwei Maschen: ${SYM.yo.how}.<br><small>${own ? 'Einzeländerung nur in dieser Reihe. ' : ''}Ab der nächsten Reihe ist dadurch am Rand eine Masche mehr.</small>`);
     }
     const sg = lay.segs.find(s => h.gc >= s.start && h.gc < s.end);
     if (!sg) return say(`<b>${RW}</b>`);
     // Maschennummer in dieser Reihe (gezählt ab der Seite, an der die Hinreihe beginnt)
     const cols = rowStitchCols(lay, dd);
     const no = gc => { const i = cols.indexOf(gc); return i < 0 ? '' : ` · Masche ${SET.rsArrow === '→' ? i + 1 : cols.length - i}`; };
-    if (!sg.p) {
-      const S = SYM[ws ? SYM[sg.it.s].ws : sg.it.s];
-      return say(`<b>${RW}${no(h.gc)}</b><br>Zwischenmaschen (${plainName(sg.it)}): <span class="g">${S.g}</span> ${S.how}.${ws ? '<br><small>Rückreihe – schon umgerechnet.</small>' : ''}`);
-    }
     const p = sg.p, r = rowAtOff(p, dd, sg.off).r;
     let c = h.gc - sg.x0;
-    if (c < 0 || c >= p.w) {
-      const head = `<b>${RW}${no(h.gc)}</b> <small>· ${esc(p.name)} Reihe ${r + 1}/${p.h}</small><br>`;
-      if (masked(sg.m, p, dd, c)) return say(head + 'Hier ist (noch) keine Masche.');
-      const s = extSym(p, r, c), S = SYM[ws ? SYM[s].ws : s];
-      return say(head + `<span class="g">${S.g}</span> Zugenommene Masche (durch Umschlag/Zunahme weiter unten): ${S.how}.`);
+    const where = sg.plain ? `Zwischenmaschen (${esc(p.name)})` : `${esc(p.name)} Reihe ${r + 1}/${p.h}`;
+    if (masked(sg.m, p, dd, c)) return say(`<b>${RW}</b> <small>· ${where}</small><br>${c < 0 || c >= p.w ? 'Hier ist (noch) keine Masche.' : 'Keine Masche – diese Randmasche ist durch eine Abnahme weiter unten weggefallen.'}`);
+    const ov = sg.ed && sg.ed.s[dd + ',' + c];
+    if (ov !== undefined || c < 0 || c >= p.w) {
+      const s = segSym(sg, dd, c, r), S = SYM[ws ? SYM[s].ws : s];
+      const what = ov !== undefined ? 'Einzeländerung nur in dieser Reihe' : 'Zugenommene Masche (durch Zunahme weiter unten)';
+      return say(`<b>${RW}${no(h.gc)}</b> <small>· ${where}</small><br><span class="g">${S.g ? esc(S.g) + (S.mk ? '<sup>Ω</sup>' : '') : '▢'}</span> ${S.name}: ${ws ? (SYM[s].howWS || S.how) : S.how}<br><small>${what}${ws ? ' · Rückreihe, schon umgerechnet' : ''}.</small>`);
     }
-    if (masked(sg.m, p, dd, c)) return say(`<b>${RW}</b> <small>· ${esc(p.name)} Reihe ${r + 1}/${p.h}</small><br>Keine Masche – diese Randmasche ist durch eine Abnahme weiter unten weggefallen.`);
     while (c > 0 && p.sym[r][c] === 'cov') c--;
     const s = p.sym[r][c];
-    let html = `<b>${RW}${no(sg.x0 + c)}</b> <small>· ${esc(p.name)} Reihe ${r + 1}/${p.h}</small><br>`;
+    let html = `<b>${RW}${no(sg.x0 + c)}</b> <small>· ${where}</small><br>`;
     if (s === 'cable') {
       const d = p.cab[r + ',' + c];
       html += `<b>${esc(spanName(d))}</b> – ${esc(spanHow(d, ws))}`;
@@ -1535,13 +1578,82 @@ const Knit = {
     if (ci >= 0 && p.palette[ci]) html += `<br><small>Farbe: <span style="display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;border:1px solid #fff;background:${p.palette[ci]}"></span> Farbe ${ci + 1}</small>`;
     say(html);
   },
+  /* Pinsel: einzelne Kästchen nur in genau dieser Reihe ändern (z. B. Ab-/Zunahmen für Pullover-Form) */
+  editing: false, etool: 'k2tog', eundo: [],
+  ETOOLS: ['erase', 'k', 'p', 'k2tog', 'ssk', 'cdd', 'p2tog', 'ssp', 'p3tog', 'yo', 'm1', 'm1p', 'sl', 'ns'],
+  toggleEdit(on = !this.editing) {
+    this.editing = on;
+    if (on) { this.sel = -1; this.selUI(); $('#info').hidden = true; }
+    $('#btn-kbrush').classList.toggle('on', on);
+    $('#knit-main').classList.toggle('editing', on);
+    this.editBar(); knitView.draw();
+  },
+  editBar() {
+    const bar = $('#kedit-bar');
+    bar.hidden = !this.editing;
+    if (!this.editing) return;
+    bar.innerHTML = `<div class="kedit-hint">🖌 <b>Ändern:</b> Werkzeug wählen und auf ein Kästchen tippen – gilt <b>nur in dieser Reihe</b>, das Muster bleibt gleich. Abnahmen/Zunahmen wirken ab der nächsten Reihe am Rand (Hinreihe rechts, Rückreihe links).</div>
+      <div class="kedit-tools"></div>`;
+    const tools = bar.querySelector('.kedit-tools');
+    for (const k of this.ETOOLS) {
+      const b = document.createElement('button');
+      if (k === 'erase') { b.textContent = '⌫ Zurück'; b.title = 'Einzeländerung entfernen (wieder wie im Muster)'; }
+      else { b.title = SYM[k].name; b.append(glyphCanvas(k)); }
+      b.classList.toggle('on', this.etool === k);
+      b.onclick = () => { this.etool = k; this.editBar(); toast(k === 'erase' ? 'Antippen = Änderung zurücknehmen' : k === 'yo' ? 'Umschlag – auf die Linie zwischen zwei Kästchen tippen' : SYM[k].name, 1500); };
+      tools.append(b);
+    }
+    const sp = document.createElement('span'); sp.className = 'sp'; tools.append(sp);
+    const u = document.createElement('button'); u.textContent = '↶'; u.title = 'Rückgängig'; u.onclick = () => this.editUndo(); tools.append(u);
+    const f = document.createElement('button'); f.textContent = 'Fertig'; f.className = 'done'; f.onclick = () => this.toggleEdit(false); tools.append(f);
+  },
+  editUndo() {
+    const s = this.eundo.pop();
+    if (s === undefined) { toast('Nichts zum Rückgängigmachen'); return; }
+    cur.edits = JSON.parse(s); invalidateMasks(cur); saveSoon(); this.update();
+  },
+  paint(h) {
+    if (!h) return;
+    const pr = cur, lay = knitView.lay, d = h.d, t = this.etool;
+    const before = JSON.stringify(pr.edits || {});
+    const done = (sg, msg) => {
+      this.eundo.push(before); if (this.eundo.length > 60) this.eundo.shift();
+      maskCache.delete(sg.it); saveSoon(); this.update();
+      if (msg) toast(msg, 2600);
+    };
+    const side = () => wsOfAbs(pr, d) ? 'links' : 'rechts';
+    if (t === 'yo') {                                  // Umschlag auf die Linie
+      const sg = lay.segs.find(s => h.bx >= s.start && h.bx <= s.end && h.bx - s.x0 >= s.m.L[d] && h.bx - s.x0 <= s.p.w - s.m.R[d]);
+      if (!sg) { toast('Hier geht kein Umschlag'); return; }
+      const ed = ensureEdits(pr, sg.it), k = d + ',' + (h.bx - sg.x0);
+      if (ed.y[k]) { delete ed.y[k]; done(sg, 'Umschlag entfernt'); }
+      else { ed.y[k] = 1; done(sg, `Reihe ${d + 1}: Umschlag – ab Reihe ${d + 2} am Rand ${side()} von ${sg.p.name} 1 Masche mehr`); }
+      return;
+    }
+    const sg = lay.segs.find(s => h.gc >= s.start && h.gc < s.end);
+    if (!sg) return;
+    const p = sg.p, c = h.gc - sg.x0, r = rowAtOff(p, d, sg.off).r;
+    if (masked(sg.m, p, d, c)) { toast('Hier ist in dieser Reihe keine Masche'); return; }
+    if (c >= 0 && c < p.w && (p.sym[r][c] === 'cable' || p.sym[r][c] === 'cov')) { toast('Hier liegt ein Zopf/eigenes Zeichen – das bitte im Muster selbst ändern', 3000); return; }
+    const ed = ensureEdits(pr, sg.it), k = d + ',' + c;
+    const base = c < 0 || c >= p.w ? extSym(p, r, c) : p.sym[r][c];
+    if (t === 'erase') {
+      if (ed.s[k] === undefined) { toast('Hier gibt es keine Änderung'); return; }
+      delete ed.s[k]; done(sg, 'Wieder wie im Muster'); return;
+    }
+    if (t === base) { if (ed.s[k] !== undefined) { delete ed.s[k]; done(sg, 'Wieder wie im Muster'); } return; }
+    ed.s[k] = t;
+    const delta = DELTA[t] || 0;
+    done(sg, delta < 0 ? `Reihe ${d + 1}: Abnahme – ab Reihe ${d + 2} fällt am Rand ${side()} von ${sg.p.name} ${-delta} Masche${delta < -1 ? 'n' : ''} weg`
+      : delta > 0 ? `Reihe ${d + 1}: Zunahme – ab Reihe ${d + 2} kommt am Rand ${side()} von ${sg.p.name} 1 Masche dazu` : null);
+  },
   /* Doppelklick auf ein Muster → mit ▲ ▼ (oder Pfeiltasten) direkt hier hoch/runter verschieben */
   sel: -1,
   dbl(h) {
     if (!h) return;
     const sg = knitView.lay && knitView.lay.segs.find(s => h.gc >= s.start && h.gc < s.end);
     $('#info').hidden = true;
-    this.sel = sg && sg.p ? sg.idx : -1;
+    this.sel = sg && !sg.plain ? sg.idx : -1;
     this.selUI(); knitView.draw();
   },
   shift(d) {
@@ -1609,6 +1721,7 @@ const Knit = {
       }
       if (Object.keys(p.ins).length) used.add('yo');
     }
+    for (const id in pr.edits || {}) { for (const k in pr.edits[id].s) { const s = pr.edits[id].s[k]; used.add(s); if (!pr.round) used.add(SYM[s].ws); } if (Object.keys(pr.edits[id].y).length) used.add('yo'); }
     const rows = SYM_ORDER.filter(k => used.has(k)).map(k => `<div data-k="${k}"></div><div><b>${SYM[k].name}</b><small>${SYM[k].how}</small></div>`);
     const crow = [...cabs.values()].map((d, i) => `<div data-c="${i}"></div><div><b>${esc(spanName(d))}</b><small>Hinreihe: ${esc(spanHow(d, false))}${!pr.round ? '<br>Rückreihe: ' + esc(spanHow(d, true)) : ''}</small></div>`);
     const s = sheet(`<h3>Zeichenerklärung</h3>
@@ -1627,6 +1740,7 @@ $('#btn-zout').onclick = () => knitView.zoomBy(1 / 1.2);
 $('#btn-center').onclick = () => { knitView.fit(); knitView.draw(); saveSoon(); };
 $('#btn-legend').onclick = () => Knit.legend();
 $('#btn-kedit').onclick = () => show('proj');
+$('#btn-kbrush').onclick = () => Knit.toggleEdit();
 $('#btn-kset').onclick = () => projectSettings();
 $('#btn-box').onclick = () => { cur.boxOn = !cur.boxOn; Knit.box(); Knit.update(); saveSoon(); };
 document.querySelectorAll('#view-seg button').forEach(b => b.onclick = () => { cur.view = b.dataset.v; Knit.update(); saveSoon(); });
