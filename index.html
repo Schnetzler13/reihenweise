@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-192.png">
-<link rel="stylesheet" href="style.css?v=11b">
+<link rel="stylesheet" href="style.css?v=12">
 <title>Reihenweise</title>
 </head>
 <body>
@@ -58,7 +58,8 @@
     <button class="btn ghost" data-act="proj">‹ Projekt</button>
     <h2 id="edit-title" class="title"></h2>
     <div class="sp"></div>
-    <button class="btn ghost icon" id="btn-undo" title="Rückgängig">↶</button>
+    <button class="btn ghost undo" id="btn-undo" title="Rückgängig (⌘Z / Strg+Z)">↶<span class="lbl"> Rückgängig</span></button>
+    <button class="btn ghost undo" id="btn-redo" title="Wiederherstellen (⇧⌘Z / Strg+Y)">↷<span class="lbl"> Wiederherstellen</span></button>
     <button class="btn ghost" id="btn-size" title="Maschen/Reihen ändern">Größe</button>
     <button class="btn ghost" id="btn-tpl">Vorlage</button>
     <button class="btn ghost icon" id="btn-eset" title="Einstellungen">⚙︎</button>
@@ -117,6 +118,6 @@
 </section>
 
 <div id="toast" class="toast" hidden></div>
-<script src="app.js?v=11b"></script>
+<script src="app.js?v=12"></script>
 </body>
 </html>

@@ -454,7 +454,7 @@ function sizeDialog() {
     const cs = r.querySelector('#sz-cs').value, rs = r.querySelector('#sz-rs').value;
     s.close();
     if ((W < p.w || H < p.h) && !await ask('Muster verkleinern?', { text: `Kästchen ${W < p.w ? (cs === 'left' ? 'links' : 'rechts') : ''}${W < p.w && H < p.h ? ' bzw. ' : ''}${H < p.h ? (rs === 'top' ? 'oben' : 'unten') : ''} gehen verloren (mit ↶ rückgängig machbar).`, ok: 'Verkleinern', danger: true })) return;
-    Editor.undo.push(JSON.stringify({ ...JSON.parse(Editor.snapshot()), w: p.w, h: p.h, rep: p.rep }));
+    Editor.pushUndo(Editor.snapshot());
     resizePattern(p, W, H, cs, rs); p.ve = null;
     if (cur) cur.vk = null;
     editView.fit(); editView.draw(); saveSoon();
@@ -1453,6 +1453,12 @@ const Proj = {
 $('#btn-pset').onclick = () => projectSettings();
 // Pfeiltasten am Laptop: ausgewähltes Muster hoch/runter verschieben
 document.addEventListener('keydown', e => {
+  const mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase();
+  if (mod && (k === 'z' || k === 'y') && !(e.target.matches && e.target.matches('input, textarea'))) {
+    const redo = k === 'y' || e.shiftKey;
+    if (screenNow === 'edit' && !document.querySelector('.sheet-bg')) { e.preventDefault(); redo ? Editor.doRedo() : Editor.doUndo(); return; }
+    if (screenNow === 'knit' && Knit.editing) { e.preventDefault(); redo ? Knit.editRedo() : Knit.editUndo(); return; }
+  }
   if (document.querySelector('.sheet-bg') || (e.target.matches && e.target.matches('input, textarea, select'))) return;
   if (screenNow === 'knit' && Knit.editing && e.key === 'Escape') { Knit.toggleEdit(false); return; }
   // Strick-Ansicht: per Doppelklick gewähltes Muster verschieben
@@ -1476,7 +1482,7 @@ const Knit = {
     const pr = cur;
     invalidateMasks(pr); // Muster können im Editor geändert worden sein
     this.sel = -1; this.selUI();
-    this.eundo = []; this.toggleEdit(false);
+    this.eundo = []; this.eredo = []; this.toggleEdit(false);
     $('#knit-main').classList.toggle('left', SET.btnLeft);
     knitView.resize();
     if (!pr.vk) knitView.fit();
@@ -1579,7 +1585,8 @@ const Knit = {
     say(html);
   },
   /* Pinsel: einzelne Kästchen nur in genau dieser Reihe ändern (z. B. Ab-/Zunahmen für Pullover-Form) */
-  editing: false, etool: 'k2tog', eundo: [],
+  editing: false, etool: 'k2tog', eundo: [], eredo: [],
+  rep: { on: false, every: 4, times: 10 },   // Pinsel-Änderung automatisch wiederholen
   ETOOLS: ['erase', 'k', 'p', 'k2tog', 'ssk', 'cdd', 'p2tog', 'ssp', 'p3tog', 'yo', 'm1', 'm1p', 'sl', 'ns'],
   toggleEdit(on = !this.editing) {
     this.editing = on;
@@ -1592,8 +1599,18 @@ const Knit = {
     const bar = $('#kedit-bar');
     bar.hidden = !this.editing;
     if (!this.editing) return;
+    const R = this.rep;
     bar.innerHTML = `<div class="kedit-hint">🖌 <b>Ändern:</b> Werkzeug wählen und auf ein Kästchen tippen – gilt <b>nur in dieser Reihe</b>, das Muster bleibt gleich. Abnahmen/Zunahmen wirken ab der nächsten Reihe am Rand (Hinreihe rechts, Rückreihe links).</div>
-      <div class="kedit-tools"></div>`;
+      <div class="kedit-tools"></div>
+      <div class="kedit-rep">
+        <button class="${R.on ? 'on' : ''}" data-r="tog">🔁 Wiederholen ${R.on ? 'an' : 'aus'}</button>
+        <span class="${R.on ? '' : 'off'}">alle <input type="number" id="rep-every" min="1" max="200" value="${R.every}" inputmode="numeric"> Reihen,
+        insgesamt <input type="number" id="rep-times" min="1" max="500" value="${R.times}" inputmode="numeric">×</span>
+        <span class="sp"></span>
+        <button data-r="undo" title="Rückgängig (⌘Z / Strg+Z)" ${this.eundo.length ? '' : 'disabled'}>↶ Rückgängig</button>
+        <button data-r="redo" title="Wiederherstellen (⇧⌘Z / Strg+Y)" ${this.eredo.length ? '' : 'disabled'}>↷ Wiederherstellen</button>
+        <button class="done" data-r="done">Fertig</button>
+      </div>`;
     const tools = bar.querySelector('.kedit-tools');
     for (const k of this.ETOOLS) {
       const b = document.createElement('button');
@@ -1603,49 +1620,77 @@ const Knit = {
       b.onclick = () => { this.etool = k; this.editBar(); toast(k === 'erase' ? 'Antippen = Änderung zurücknehmen' : k === 'yo' ? 'Umschlag – auf die Linie zwischen zwei Kästchen tippen' : SYM[k].name, 1500); };
       tools.append(b);
     }
-    const sp = document.createElement('span'); sp.className = 'sp'; tools.append(sp);
-    const u = document.createElement('button'); u.textContent = '↶'; u.title = 'Rückgängig'; u.onclick = () => this.editUndo(); tools.append(u);
-    const f = document.createElement('button'); f.textContent = 'Fertig'; f.className = 'done'; f.onclick = () => this.toggleEdit(false); tools.append(f);
+    bar.querySelector('[data-r=tog]').onclick = () => { R.on = !R.on; this.editBar(); if (R.on) toast(`Ab jetzt wird jede Änderung alle ${R.every} Reihen wiederholt (${R.times}× insgesamt)`, 2600); };
+    bar.querySelector('#rep-every').oninput = e => { R.every = clamp(parseInt(e.target.value) || 1, 1, 200); };
+    bar.querySelector('#rep-times').oninput = e => { R.times = clamp(parseInt(e.target.value) || 1, 1, 500); };
+    bar.querySelector('[data-r=undo]').onclick = () => this.editUndo();
+    bar.querySelector('[data-r=redo]').onclick = () => this.editRedo();
+    bar.querySelector('[data-r=done]').onclick = () => this.toggleEdit(false);
   },
   editUndo() {
     const s = this.eundo.pop();
     if (s === undefined) { toast('Nichts zum Rückgängigmachen'); return; }
-    cur.edits = JSON.parse(s); invalidateMasks(cur); saveSoon(); this.update();
+    this.eredo.push(JSON.stringify(cur.edits || {}));
+    cur.edits = JSON.parse(s); invalidateMasks(cur); saveSoon(); this.update(); this.editBar(); toast('Rückgängig gemacht', 1200);
   },
+  editRedo() {
+    const s = this.eredo.pop();
+    if (s === undefined) { toast('Nichts zum Wiederherstellen'); return; }
+    this.eundo.push(JSON.stringify(cur.edits || {}));
+    cur.edits = JSON.parse(s); invalidateMasks(cur); saveSoon(); this.update(); this.editBar(); toast('Wiederhergestellt', 1200);
+  },
+  /* Antippen im Pinsel-Modus. Mit „Wiederholen“: dieselbe Änderung alle X Reihen, N-mal –
+     immer im gleichen Abstand zum näheren Rand (der Rand wandert bei Ab-/Zunahmen mit). */
   paint(h) {
     if (!h) return;
-    const pr = cur, lay = knitView.lay, d = h.d, t = this.etool;
-    const before = JSON.stringify(pr.edits || {});
-    const done = (sg, msg) => {
-      this.eundo.push(before); if (this.eundo.length > 60) this.eundo.shift();
-      maskCache.delete(sg.it); saveSoon(); this.update();
-      if (msg) toast(msg, 2600);
-    };
-    const side = () => wsOfAbs(pr, d) ? 'links' : 'rechts';
-    if (t === 'yo') {                                  // Umschlag auf die Linie
-      const sg = lay.segs.find(s => h.bx >= s.start && h.bx <= s.end && h.bx - s.x0 >= s.m.L[d] && h.bx - s.x0 <= s.p.w - s.m.R[d]);
-      if (!sg) { toast('Hier geht kein Umschlag'); return; }
-      const ed = ensureEdits(pr, sg.it), k = d + ',' + (h.bx - sg.x0);
-      if (ed.y[k]) { delete ed.y[k]; done(sg, 'Umschlag entfernt'); }
-      else { ed.y[k] = 1; done(sg, `Reihe ${d + 1}: Umschlag – ab Reihe ${d + 2} am Rand ${side()} von ${sg.p.name} 1 Masche mehr`); }
-      return;
+    const pr = cur, lay = knitView.lay, d0 = h.d, t = this.etool, line = t === 'yo';
+    const sg = line
+      ? lay.segs.find(s => h.bx >= s.start && h.bx <= s.end && h.bx - s.x0 >= s.m.L[d0] && h.bx - s.x0 <= s.p.w - s.m.R[d0])
+      : lay.segs.find(s => h.gc >= s.start && h.gc < s.end);
+    if (!sg) { toast(line ? 'Hier geht kein Umschlag' : 'Hier ist nichts'); return; }
+    const it = sg.it, p = sg.p, c0 = (line ? h.bx : h.gc) - sg.x0;
+    if (!line && masked(sg.m, p, d0, c0)) { toast('Hier ist in dieser Reihe keine Masche'); return; }
+    const r0 = rowAtOff(p, d0, sg.off).r;
+    if (!line && c0 >= 0 && c0 < p.w && (p.sym[r0][c0] === 'cable' || p.sym[r0][c0] === 'cov')) { toast('Hier liegt ein Zopf/eigenes Zeichen – das bitte im Muster selbst ändern', 3000); return; }
+    // Abstand zum näheren Rand in der angetippten Reihe
+    const Lb = sg.m.L[d0], Rb = p.w - sg.m.R[d0];
+    const distL = c0 - Lb, distR = line ? Rb - c0 : Rb - 1 - c0, fromRight = distR <= distL;
+    const every = this.rep.on ? this.rep.every : 1, times = this.rep.on ? this.rep.times : 1;
+    const before = JSON.stringify(pr.edits || {}), ed = ensureEdits(pr, it);
+    // Umschlag/Radierer/gleiches Symbol wie im Muster: Änderung wieder entfernen
+    const removeMode = t === 'erase' || (line && !!ed.y[d0 + ',' + c0]) || (!line && t === (c0 < 0 || c0 >= p.w ? extSym(p, r0, c0) : p.sym[r0][c0]));
+    let applied = 0, skipped = 0;
+    for (let k = 0; k < times; k++) {
+      const d = d0 + k * every;
+      maskCache.delete(it);
+      const m = itemMask(pr, it, p, d + 3);
+      const c = k === 0 ? c0 : fromRight ? (line ? p.w - m.R[d] - distR : p.w - m.R[d] - 1 - distR) : m.L[d] + distL;
+      const key = d + ',' + c;
+      if (line) {
+        if (c < m.L[d] || c > p.w - m.R[d]) { skipped++; continue; }
+        if (removeMode) { if (ed.y[key]) { delete ed.y[key]; applied++; } } else if (!ed.y[key]) { ed.y[key] = 1; applied++; }
+        continue;
+      }
+      if (masked(m, p, d, c)) { skipped++; continue; }
+      const r = rowAtOff(p, d, sg.off).r;
+      if (c >= 0 && c < p.w && (p.sym[r][c] === 'cable' || p.sym[r][c] === 'cov')) { skipped++; continue; }
+      if (removeMode) { if (ed.s[key] !== undefined) { delete ed.s[key]; applied++; } }
+      else if (ed.s[key] !== t) { ed.s[key] = t; applied++; }
     }
-    const sg = lay.segs.find(s => h.gc >= s.start && h.gc < s.end);
-    if (!sg) return;
-    const p = sg.p, c = h.gc - sg.x0, r = rowAtOff(p, d, sg.off).r;
-    if (masked(sg.m, p, d, c)) { toast('Hier ist in dieser Reihe keine Masche'); return; }
-    if (c >= 0 && c < p.w && (p.sym[r][c] === 'cable' || p.sym[r][c] === 'cov')) { toast('Hier liegt ein Zopf/eigenes Zeichen – das bitte im Muster selbst ändern', 3000); return; }
-    const ed = ensureEdits(pr, sg.it), k = d + ',' + c;
-    const base = c < 0 || c >= p.w ? extSym(p, r, c) : p.sym[r][c];
-    if (t === 'erase') {
-      if (ed.s[k] === undefined) { toast('Hier gibt es keine Änderung'); return; }
-      delete ed.s[k]; done(sg, 'Wieder wie im Muster'); return;
-    }
-    if (t === base) { if (ed.s[k] !== undefined) { delete ed.s[k]; done(sg, 'Wieder wie im Muster'); } return; }
-    ed.s[k] = t;
-    const delta = DELTA[t] || 0;
-    done(sg, delta < 0 ? `Reihe ${d + 1}: Abnahme – ab Reihe ${d + 2} fällt am Rand ${side()} von ${sg.p.name} ${-delta} Masche${delta < -1 ? 'n' : ''} weg`
-      : delta > 0 ? `Reihe ${d + 1}: Zunahme – ab Reihe ${d + 2} kommt am Rand ${side()} von ${sg.p.name} 1 Masche dazu` : null);
+    maskCache.delete(it);
+    if (!applied) { toast(t === 'erase' ? 'Hier gibt es keine Änderung' : 'Nichts geändert'); return; }
+    this.eundo.push(before); if (this.eundo.length > 80) this.eundo.shift();
+    this.eredo = [];
+    saveSoon(); this.update(); this.editBar();
+    // Rückmeldung
+    const side = wsOfAbs(pr, d0) ? 'links' : 'rechts', delta = line ? 1 : (DELTA[t] || 0);
+    const what = removeMode ? 'zurückgesetzt' : line ? 'Umschlag' : SYM[t].name;
+    if (times > 1) {
+      const pos = `${(fromRight ? distR : distL) + 1}. ${line ? 'Linie' : 'Masche'} vom ${fromRight ? 'rechten' : 'linken'} Rand`;
+      toast(`${applied}× ${what} – alle ${every} Reihen ab Reihe ${d0 + 1}, jeweils ${pos}${skipped ? ` (${skipped}× übersprungen: dort keine Masche)` : ''}`, 3500);
+    } else if (!removeMode && delta < 0) toast(`Reihe ${d0 + 1}: Abnahme – ab Reihe ${d0 + 2} fällt am Rand ${side} von ${p.name} ${-delta} Masche${delta < -1 ? 'n' : ''} weg`, 2600);
+    else if (!removeMode && delta > 0) toast(`Reihe ${d0 + 1}: ${line ? 'Umschlag' : 'Zunahme'} – ab Reihe ${d0 + 2} kommt am Rand ${side} von ${p.name} 1 Masche dazu`, 2600);
+    else if (removeMode) toast('Wieder wie im Muster', 1500);
   },
   /* Doppelklick auf ein Muster → mit ▲ ▼ (oder Pfeiltasten) direkt hier hoch/runter verschieben */
   sel: -1,
@@ -1754,17 +1799,20 @@ let editMode = 'paint';
 let tool = { kind: 'sym', id: 'k' };
 const editView = new EditView($('#edit-wrap'), $('#edit-cv'));
 const Editor = {
-  undo: [], snap: null, last: null,
+  undo: [], redo: [], snap: null, last: null,
   enter() {
     $('#edit-title').textContent = libEdit ? `Meine Muster › ${curPat.name}` : `${cur.name} › ${curPat.name}`;
     $('#btn-toknit').hidden = libEdit;
     document.querySelector('#scr-edit [data-act=proj]').textContent = libEdit ? '‹ Meine Muster' : '‹ Projekt';
-    this.undo = [];
+    this.undo = []; this.redo = []; this.undoBtns();
     editView.resize();
     if (!curPat.ve) { editView.fit(); editView.draw(); }
     this.tools();
   },
-  snapshot() { return JSON.stringify({ sym: curPat.sym, col: curPat.col, cab: curPat.cab, ins: curPat.ins }); },
+  snapshot() { return JSON.stringify({ sym: curPat.sym, col: curPat.col, cab: curPat.cab, ins: curPat.ins, w: curPat.w, h: curPat.h, rep: curPat.rep, palette: curPat.palette }); },
+  // neuer Schritt: merken für Rückgängig, Wiederherstellen-Liste leeren
+  pushUndo(s) { this.undo.push(s); if (this.undo.length > 60) this.undo.shift(); this.redo = []; this.undoBtns(); },
+  undoBtns() { $('#btn-undo').disabled = !this.undo.length; $('#btn-redo').disabled = !this.redo.length; },
   strokeStart() { this.snap = this.snapshot(); this.last = null; this.lastPos = null; },
   // schnelle Wischbewegung: Zwischenpunkte auffüllen, damit kein Kästchen übersprungen wird
   paintLine(view, sx, sy) {
@@ -1778,19 +1826,27 @@ const Editor = {
   },
   strokeCancel() { if (this.snap) { Object.assign(curPat, JSON.parse(this.snap)); this.snap = null; editView.draw(); } },
   strokeEnd() {
-    if (this.snap && this.snap !== this.snapshot()) { this.undo.push(this.snap); if (this.undo.length > 40) this.undo.shift(); saveSoon(); }
+    if (this.snap && this.snap !== this.snapshot()) { this.pushUndo(this.snap); saveSoon(); }
     this.snap = null;
     // Muster durch Zunahmen breiter/schmaler geworden → Ansicht neu einpassen
     const m = edgeMask(curPat);
     if (editView.extKey !== m.extL + ',' + m.extR) { editView.fit(); editView.draw(); }
   },
-  doUndo() {
-    const s = this.undo.pop();
-    if (!s) { toast('Nichts zum Rückgängigmachen'); return; }
+  restore(s) {
     const o = JSON.parse(s), sizeChanged = o.w != null && (o.w !== curPat.w || o.h !== curPat.h);
     Object.assign(curPat, o);
     if (sizeChanged) { curPat.ve = null; editView.fit(); }
-    editView.draw(); saveSoon();
+    this.tools(); editView.draw(); saveSoon(); this.undoBtns();
+  },
+  doUndo() {
+    const s = this.undo.pop();
+    if (!s) { toast('Nichts zum Rückgängigmachen'); return; }
+    this.redo.push(this.snapshot()); this.restore(s); toast('Rückgängig gemacht', 1200);
+  },
+  doRedo() {
+    const s = this.redo.pop();
+    if (!s) { toast('Nichts zum Wiederherstellen'); return; }
+    this.undo.push(this.snapshot()); this.restore(s); toast('Wiederhergestellt', 1200);
   },
   paintAt(view, sx, sy) {
     const cell = view.cellAt(sx, sy); if (!cell) return;
@@ -2053,6 +2109,7 @@ const Editor = {
   },
 };
 $('#btn-undo').onclick = () => Editor.doUndo();
+$('#btn-redo').onclick = () => Editor.doRedo();
 $('#btn-tpl').onclick = () => Editor.template();
 $('#btn-size').onclick = () => sizeDialog();
 $('#btn-eset').onclick = () => patternSettings();
@@ -2143,7 +2200,7 @@ function patternSettings() {
     if ((W < p.w || H < p.h) && !await ask('Muster verkleinern?', { text: 'Abgeschnittene Kästchen (rechts bzw. oben) gehen verloren.', ok: 'Verkleinern', danger: true })) return;
     const oldH = p.h;
     p.name = val('#s-name').trim() || p.name;
-    if (W !== p.w || H !== p.h) { Editor.undo.push(Editor.snapshot()); resizePattern(p, W, H); p.ve = null; }
+    if (W !== p.w || H !== p.h) { Editor.pushUndo(Editor.snapshot()); resizePattern(p, W, H); p.ve = null; }
     let rt = parseInt(val('#s-rt')) || p.h;
     if (rt === oldH) rt = p.h; // „bis zur letzten Reihe“ wächst mit
     const from = clamp(parseInt(val('#s-rf')) || 1, 1, p.h);
