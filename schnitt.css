@@ -28,3 +28,18 @@
 .ct-ghost { position: fixed; z-index: 50; transform: translate(-50%, -50%); pointer-events: none; box-shadow: 0 6px 20px rgba(0,0,0,.25); }
 .cus-pick:disabled { opacity: .5; cursor: default; }
 @media (max-width: 520px) { #scr-list .bar h1 { font-size: 18px; } #scr-list .bar .btn { padding: 7px 8px; font-size: 14px; } }
+
+/* Schnittzeichnung */
+.sb { display: block; width: 100%; height: auto; } .sb-big { max-height: 66vh; } .sb-mini { max-height: 190px; }
+.sb-dim { cursor: pointer; } .sb-dim line { stroke: #8a7d70; stroke-width: .28; } .sb-dim .sb-hit { stroke: transparent; stroke-width: 6; } .sb-dim text { font: 600 3px -apple-system, "Segoe UI", system-ui, sans-serif; fill: #2d2620; text-anchor: middle; dominant-baseline: middle; }
+.sb-dim.on line:not(.sb-hit) { stroke: #e4572e; stroke-width: .8; } .sb-dim.on text { fill: #c2421d; font-size: 3.9px; font-weight: 800; }
+.sb-fig { margin: 0; text-align: center; } .sb-fig figcaption { font-weight: 600; font-size: 14px; } .sb-fig small { color: var(--mute); font-weight: 400; }
+.ct-design { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 14px; align-items: start; max-width: 1500px; } .ct-draw { position: sticky; top: 0; z-index: 2; max-width: none !important; } .ct-draw .ct-note { margin: 8px 0 0; }
+.ct-start { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin-bottom: 16px; max-width: 1200px; } .ct-start button { text-align: left; border: 2px solid var(--line); background: var(--card); border-radius: 14px; padding: 14px; cursor: pointer; } .ct-start b, .ct-start small { display: block; } .ct-start small { color: var(--mute); margin-top: 3px; }
+.ct-card .sb { height: 110px; margin-bottom: 6px; } .ct-les { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 16px; } .ct-side { min-width: 0; }
+.ct-piece { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 14px; } .ct-pmain { min-width: 0; }
+.ct-guide { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(0, 1.4fr); gap: 16px; max-width: 1200px; } .ct-side.big .sb-mini { max-height: 56vh; } .ct-side.big figcaption { font-size: 20px; }
+.ct-gbar { height: 8px; background: var(--line); border-radius: 4px; margin-bottom: 12px; overflow: hidden; } .ct-gbar i { display: block; height: 100%; background: #27ae60; }
+.ct-now > small { color: var(--mute); } .ct-txt { font-size: 18px; line-height: 1.5; } .ct-num { color: var(--accent-d); } .ct-acts, .ct-facts { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; } .ct-acts span { background: var(--bg); border-radius: 10px; padding: 6px 12px; } .ct-acts b { margin-right: 6px; font-size: 18px; } .ct-facts span { border: 2px solid var(--sel); border-radius: 10px; padding: 4px 12px; } .ct-facts b { font-size: 24px; color: var(--sel); }
+.ct-cnt { display: flex; align-items: center; gap: 12px; } .ct-cnt .btn { width: 56px; font-size: 22px; } .ct-cnt b { font-size: 24px; } .ct-all li { padding: 6px; cursor: pointer; border-radius: 8px; } .ct-all li.done { opacity: .5; } .ct-all li.on { background: #fff3ee; opacity: 1; } .ct-all small { color: var(--mute); } details summary { cursor: pointer; font-weight: 600; }
+@media (max-width: 800px) { .ct-design, .ct-guide { grid-template-columns: minmax(0, 1fr); } .ct-draw { padding: 8px; } .ct-draw .sb-big { max-height: 34vh; } .ct-side.big .sb-mini { max-height: 26vh; } .ct-les { grid-template-columns: 92px minmax(0, 1fr); gap: 8px; padding: 10px; } .ct-piece { grid-template-columns: minmax(0, 1fr); gap: 0; } .ct-piece > .ct-side .sb-mini { max-height: 76px; } .ct-piece figcaption { display: none; } .sb-fig figcaption { font-size: 12px; } }

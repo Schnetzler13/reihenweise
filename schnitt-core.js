@@ -39,15 +39,29 @@
     const up = Math.max(1, upperArm - underarm), side = armDepth - up / 6;
     return side > up / 3 ? Math.sqrt(side * side - up * up / 9) : 0;
   }
-  // Vorschläge aus den Körpermaßen; jeder Wert lässt sich im Schnitt überschreiben
-  function defaults(f, ease, easeArm) {
-    const armDepth = r1(f.armhole + 2), underarm = r1(clamp((f.bust + ease) * 0.05, 2, 9)), upperArm = r1(f.upperArm + easeArm);
+  /* Vorschläge aus den Körpermaßen; jeder Wert lässt sich im Schnitt überschreiben.
+     style 'drop': überschnittene Schulter (fast so breit wie der Pulli), 'slim': Schulternaht sitzt auf der Schulter */
+  function defaults(f, ease, easeArm, style = 'drop') {
+    const chest = r1(f.bust + ease), armDepth = r1(f.armhole + 2), neckW = r1(f.neck * 0.45);
+    const drop = style === 'drop', underarm = r1(drop ? clamp(3 + (chest / 2 - 51) * 0.32, 2, 12) : clamp(chest * 0.05, 2, 9));
+    const crossW = r1(drop ? chest / 2 - underarm : f.shoulder + Math.max(0, ease) * 0.1);
+    const upperArm = r1(drop ? Math.max(f.upperArm + easeArm, 2 * armDepth * 0.9) : f.upperArm + easeArm);
+    const capH = r1(clamp(capHeight(upperArm, underarm, armDepth), 2, 30));
     return {
-      chest: r1(f.bust + ease), hem: r1(f.bust + ease), neckW: r1(f.neck * 0.45), crossW: r1(f.shoulder + Math.max(0, ease) * 0.1),
-      drop: 4, armDepth, frontNeck: 8, underarm,
-      upperArm, wrist: r1(f.wrist + 5), bodyLen: f.body, sleeveLen: f.arm,
-      capH: r1(clamp(capHeight(upperArm, underarm, armDepth), 2, 30)), ribBody: 6, ribSleeve: 6, ribNeck: 3,
+      chest, hem: chest, neckW, crossW, drop: drop ? r1(clamp((crossW - neckW) * 0.118, 3, 7)) : 4, armDepth, frontNeck: 8, underarm,
+      upperArm, wrist: r1(f.wrist + 5), bodyLen: f.body, sleeveLen: drop ? r1(Math.max(5, f.arm + f.shoulder / 2 + f.armhole * 0.35 - crossW / 2 - capH)) : f.arm,
+      capH, ribBody: 5, ribSleeve: 5, ribNeck: 3,
     };
+  }
+  // Beispielgrößen zum Ansehen ohne eigene Maße (runde Werte, keine Maßtabelle)
+  const SIZES = [['XS', 80, 35, 34, 17, 26, 15], ['S', 88, 37, 35, 18, 28, 16], ['M', 96, 39, 37, 19, 30, 16.5], ['L', 106, 41, 39, 20, 33, 17], ['XL', 118, 43, 41, 21.5, 37, 18], ['XXL', 130, 45, 43, 23, 41, 19]]
+    .map(([name, bust, shoulder, neck, armhole, upperArm, wrist]) => ({ id: 'size:' + name, name, bust, shoulder, neck, armhole, upperArm, wrist, body: 34, arm: 44 }));
+  /* Werte aus einer Schnittzeichnung (flach gemessen, wie in Anleitungen). Was dort nicht steht, wird ergänzt. */
+  function fromSchematic(v) {
+    const chest = 2 * v.half, armDepth = v.armDepth, underarm = Math.max(1, r1(v.half - v.crossW)), drop = v.drop || r1(clamp((v.crossW - v.neckW) * 0.118, 3, 7));
+    const upperArm = v.upper ? 2 * v.upper : r1(2 * armDepth * 0.95), capH = r1(clamp(capHeight(upperArm, underarm, armDepth), 2, 30));
+    return { chest, hem: chest, neckW: v.neckW, crossW: r1(v.half - underarm), drop, armDepth, frontNeck: v.frontNeck || 8, underarm, upperArm, wrist: 2 * v.cuff,
+      bodyLen: r1(v.length - armDepth - drop), sleeveLen: r1(v.sleeve - capH), capH, ribBody: v.ribBody || 0, ribSleeve: v.ribSleeve || 0, ribNeck: v.ribNeck || 3 };
   }
   const DESIGN = [
     ['chest', 'Brustweite fertig', 50, 220], ['hem', 'Saumweite fertig', 50, 240], ['crossW', 'Schulterbreite fertig', 20, 80], ['neckW', 'Halsausschnitt Breite', 8, 35],
@@ -77,7 +91,7 @@
     if (Nn + 4 > Be) return { ok: false, err: ['Halsausschnitt ist für diese Brustweite zu breit'], warn };
     const shWish = sh; while (Nn + 2 * sh > Be) sh--;
     const Ns = Nn + 2 * sh, a = (Be - Ns) / 2;
-    if (sh < shWish) warn.push(`Schulterbreite wird ${r1(Ns / s)} statt ${d.crossW} cm: Brustweite minus Achselsteg lässt nicht mehr zu`);
+    if (sh < shWish && Math.abs(Ns / s - d.crossW) > 1.6 / s) warn.push(`Schulterbreite wird ${r1(Ns / s)} statt ${d.crossW} cm: Brustweite minus Achselsteg lässt nicht mehr zu`);
 
     // ---- Reihen Körper ----
     let slope = Math.max(2, even(2 * d.drop * q));
@@ -165,6 +179,6 @@
       },
     };
   }
-  const api = { plan, capHeight, defaults, yarnGroup, spread, MEASURES, DESIGN, r1, even };
+  const api = { SIZES, fromSchematic, plan, capHeight, defaults, yarnGroup, spread, MEASURES, DESIGN, r1, even };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.SchnittCore = api;
 })(typeof window !== 'undefined' ? window : globalThis);

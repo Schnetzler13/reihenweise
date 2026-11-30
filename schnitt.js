@@ -2,13 +2,13 @@
 /* Schnitte nach Maß: Figuren, Garne, Design in cm, Lektionen, Schneiderpuppe.
    Eigener Speicher „reihenweise-schnitt“ – Projekte und „Meine Muster“ werden nur gelesen. */
 (function () {
-  const C = SchnittCore, r1 = C.r1;
+  const C = SchnittCore, SB = SchnittBild, AL = AnleitungCore, r1 = C.r1;
   const S = {
-    db: null, data: { fig: [], garn: [], cut: [] },
+    db: null, data: { fig: [], garn: [], cut: [], guide: [] },
     open() {
       return new Promise((res, rej) => {
-        const r = indexedDB.open('reihenweise-schnitt', 1);
-        r.onupgradeneeded = () => ['fig', 'garn', 'cut'].forEach(n => r.result.createObjectStore(n, { keyPath: 'id' }));
+        const r = indexedDB.open('reihenweise-schnitt', 2);
+        r.onupgradeneeded = () => Object.keys(S.data).forEach(n => { if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n, { keyPath: 'id' }); });
         r.onsuccess = () => { S.db = r.result; res(); }; r.onerror = () => rej(r.error);
       });
     },
@@ -18,26 +18,29 @@
     async add(st, o) { await S.put(st, o); S.data[st].push(o); return o; },
     async del(st, o) { await S.req(st, 'readwrite', s => s.delete(o.id)); S.data[st] = S.data[st].filter(x => x !== o); },
   };
-  const fig = id => S.data.fig.find(f => f.id === id);
+  const SIZES = C.SIZES.map(f => ({ ...f, sample: true, label: `Ohne eigene Maße: Beispielgröße ${f.name}` }));
+  const fig = id => S.data.fig.find(f => f.id === id) || SIZES.find(f => f.id === id);
   const num = v => parseFloat(String(v).replace(',', '.'));
   const de = v => String(r1(v)).replace('.', ',');
   const body = () => $('#cut-body');
   const copy = o => JSON.parse(JSON.stringify(o));
-  let tab = 'cut', cur = null, ctab = 'design', view = null;
+  let tab = 'cut', cur = null, ctab = 'design', view = null, guide = null, lastDim = null;
 
   const probes = () => S.data.garn.flatMap(g => g.proben.map(p => ({ ...p, garn: g, label: `${g.name} · ${de(p.m)} × ${de(p.r)} · Nadel ${p.nadel || '?'}${p.name ? ` (${p.name})` : ''}` })));
-  const probe = id => probes().find(p => p.id === id);
+  // Beispielgarne zum Ansehen, ohne selbst etwas anzulegen
+  const DEMO = [['dick', 13, 18, '6–7'], ['mittel', 18, 24, '4–5'], ['fein', 25, 34, '3']].map(([n, m, r, nadel]) => ({ id: 'demo:' + n, m, r, nadel, garn: { name: `Beispielgarn ${n}`, proben: [] }, label: `Beispielgarn ${n} · ${m} × ${r}` }));
+  const allProbes = () => [...probes(), ...DEMO];
+  const probe = id => allProbes().find(p => p.id === id);
   const group = (g, p) => g.group || C.yarnGroup(p ? p.m : 0);
   const missing = f => C.MEASURES.filter(([k, , a, b]) => !(f && f[k] >= a && f[k] <= b));
-  function values(c, f = fig(c.figId)) {
-    if (!f || missing(f).length) return null;
-    return Object.assign(C.defaults(f, c.ease, c.easeArm), c.over);
-  }
+  // Ausgangswerte: aus einer übernommenen Schnittzeichnung oder aus den Maßen der Figur
+  function baseOf(c) { const f = fig(c.figId); return c.base ? c.base : !f || missing(f).length ? null : C.defaults(f, c.ease, c.easeArm, c.style || 'drop'); }
+  const values = c => { const b = baseOf(c); return b && Object.assign({}, b, c.over); };
   // Breite, auf die eine Zone gerundet wird (nur bei „Weite anpassen“)
   const tile = (c, z) => c.fit[z] && c.fit[z].pat && c.fit[z].mode === 'round' ? c.fit[z].pat.w : 0;
   function planOf(c, pid = c.probeId) {
     const d = values(c), g = probe(pid);
-    if (!fig(c.figId)) return { ok: false, err: ['Bitte eine Figur wählen'], warn: [] };
+    if (!c.base && !fig(c.figId)) return { ok: false, err: ['Bitte eine Figur oder Beispielgröße wählen'], warn: [] };
     if (!d) return { ok: false, err: ['Bei dieser Figur fehlen noch Maße: ' + missing(fig(c.figId)).map(m => m[1].replace(/ \(.*/, '')).join(', ')], warn: [] };
     if (!g) return { ok: false, err: ['Bitte ein Garn mit Maschenprobe wählen'], warn: [] };
     return C.plan(d, g, { bodyTile: tile(c, 'body'), sleeveTile: tile(c, 'sleeve') });
@@ -51,33 +54,57 @@
 
   /* ---------- Startseite mit drei Reitern ---------- */
   function render() {
-    $('#cut-title').textContent = cur ? cur.name : 'Schnitte';
-    $('#cut-back').textContent = view ? '‹ Lektionen' : cur ? '‹ Schnitte' : '‹ Projekte';
+    $('#cut-title').textContent = guide ? guide.name : cur ? cur.name : 'Schnitte';
+    $('#cut-back').textContent = view ? '‹ Lektionen' : cur || guide ? '‹ Schnitte' : '‹ Projekte';
     if (view) return Piece.render();
+    if (guide) return renderGuide();
     if (cur) return renderCut();
-    body().innerHTML = `<div class="ct-tabs">${[['cut', 'Meine Schnitte'], ['fig', 'Figuren'], ['garn', 'Garne']].map(([k, n]) => `<button data-t="${k}" class="${tab === k ? 'on' : ''}">${n}</button>`).join('')}</div><div id="ct-in"></div>`;
+    body().innerHTML = `<div class="ct-tabs">${[['cut', 'Meine Pullis'], ['guide', 'Anleitungen'], ['fig', 'Figuren'], ['garn', 'Garne']].map(([k, n]) => `<button data-t="${k}" class="${tab === k ? 'on' : ''}">${n}</button>`).join('')}</div><div id="ct-in"></div>`;
     body().querySelectorAll('[data-t]').forEach(b => b.onclick = () => { tab = b.dataset.t; render(); });
-    ({ cut: renderCuts, fig: renderFigs, garn: renderGarn })[tab]($('#ct-in'));
+    ({ cut: renderCuts, guide: renderGuides, fig: renderFigs, garn: renderGarn })[tab]($('#ct-in'));
   }
   function renderCuts(el) {
-    const need = [!S.data.fig.length && 'eine <b>Figur</b> mit Maßen', !probes().length && 'ein <b>Garn</b> mit Maschenprobe'].filter(Boolean);
-    el.innerHTML = `${need.length ? `<div class="ct-note">Für den ersten Pulli brauchst du ${need.join(' und ')}.</div>` : ''}
-      <div class="ct-grid">${S.data.cut.map(c => { const p = planOf(c), f = fig(c.figId), g = probe(c.probeId); return `<div class="sec ct-card" data-id="${c.id}"><h3>${esc(c.name)}</h3>
-        <p class="hint">Europäische Schulter · ${f ? esc(f.name) : 'keine Figur'}<br>${g ? esc(g.label) : 'kein Garn'}${p.ok ? `<br><b>${p.n.N} Maschen</b> Körper, ${p.n.Na} je Ärmel` : ''}</p>
+    el.innerHTML = `<div class="ct-start">
+        <button data-n="fast"><b>👀 Sofort ansehen</b><small>Beispielgröße und Beispielgarn, nichts ausfüllen</small></button>
+        <button data-n="draw"><b>📐 Aus einer Schnittzeichnung</b><small>Zahlen aus einer Anleitung eintragen</small></button>
+        <button data-n="own"><b>📏 Nach meinen Maßen</b><small>mit eigener Figur und eigenem Garn</small></button>
+        <button data-n="guide"><b>📖 Vorhandene Anleitung</b><small>Text einfügen, Schritt für Schritt sehen</small></button></div>
+      <div class="ct-grid">${S.data.cut.map(c => { const p = planOf(c), f = fig(c.figId), g = probe(c.probeId); return `<div class="sec ct-card" data-id="${c.id}">${values(c) ? SB.draw(values(c), {}) : ''}<h3>${esc(c.name)}</h3>
+        <p class="hint">Europäische Schulter · ${c.base ? 'aus Schnittzeichnung' : f ? (f.sample ? 'Beispielgröße ' : '') + esc(f.name) : 'keine Figur'}<br>${g ? esc(g.label) : 'kein Garn'}${p.ok ? `<br><b>${p.n.N} Maschen</b> Körper, ${p.n.Na} je Ärmel` : ''}</p>
         <div class="row-btns"><button class="btn primary" data-a="open">Öffnen</button><button class="btn" data-a="dup">Duplizieren</button><button class="btn ghost" data-a="more">⋯</button></div></div>`; }).join('') || '<p class="hint">Noch kein Schnitt.</p>'}</div>
-      <div class="row-btns"><button class="btn primary" id="ct-new">+ Neuer Schnitt: europäische Schulter</button></div><p class="hint">Raglan (von oben oder unten, in Runden) kommt als nächster Schnitt.</p>`;
-    el.querySelector('#ct-new').onclick = () => cutDialog(null);
+      <p class="hint">Alle Pullis: europäische Schulter. Raglan (von oben oder unten, in Runden) kommt als nächster Schnitt.</p>`;
+    el.querySelectorAll('[data-n]').forEach(b => b.onclick = () => ({ fast: quick, draw: () => schemaDialog(null), own: () => cutDialog(null), guide: () => guideDialog(null) })[b.dataset.n]());
     el.querySelectorAll('[data-id]').forEach(card => { const c = S.data.cut.find(x => x.id === card.dataset.id); card.querySelectorAll('[data-a]').forEach(b => b.onclick = () => cutAct(c, b.dataset.a)); });
+  }
+  const NEW = () => ({ id: uid(), type: 'eu', style: 'drop', ease: 10, easeArm: 8, over: {}, fit: { body: null, sleeve: null }, color: '#d9a58c', row: {}, done: {}, asm: {}, base: null });
+  async function quick() { cur = await S.add('cut', Object.assign(NEW(), { name: 'Pulli zum Ansehen', figId: 'size:M', probeId: (probes()[0] || DEMO[0]).id })); ctab = 'design'; render(); }
+  // Schnittzeichnung übernehmen: je Maß eine Zahl oder die ganze Größenliste („51-54-58…“)
+  const SF = [['half', 'Halbe Weite unten/Brust', '51-54-58-62-67-73-79', 'Breite des Pullis, flach gemessen'], ['crossW', 'Schulterbreite', '48-48-51', 'oben von Armnaht zu Armnaht'], ['neckW', 'Halsausschnitt', '16-16-16', 'Breite der Halsöffnung'], ['armDepth', 'Armausschnitt', '21-22-23', 'Schulter bis Achsel'], ['length', 'Gesamtlänge', '62-64-66', 'ganz oben bis ganz unten'], ['ribBody', 'Bündchen unten', '4-4-4', ''], ['sleeve', 'Ärmellänge', '58-59-58', 'von der Schulter bis zum Ende'], ['cuff', 'Ärmelbreite unten', '16-17-18', 'flach gemessen'], ['ribSleeve', 'Bündchen Ärmel', '4-4-4', ''], ['upper', 'Ärmelbreite oben', 'freilassen', 'flach; wird sonst geschätzt'], ['drop', 'Schulterneigung', 'freilassen', 'wird sonst geschätzt'], ['frontNeck', 'Ausschnitt vorne tief', 'freilassen', 'sonst 8 cm']];
+  function schemaDialog(done) {
+    const s = sheet(`<h3>Schnittzeichnung übernehmen</h3><p class="hint">Trag die Zahlen aus der Zeichnung ein, flach gemessen. Steht dort eine Liste für mehrere Größen, kannst du sie ganz hineinkopieren und wählst unten deine Größe.</p>
+      ${done ? '' : '<label><span>Name</span><input type="text" id="sd-n" value="Pulli aus Anleitung"></label>'}${SF.map(([k, n, ph, h]) => `<label><span>${n}${h ? ` <small>${h}</small>` : ''}</span><input type="text" data-k="${k}" placeholder="${ph}"></label>`).join('')}
+      <label><span>Welche Größe in der Liste?</span><select id="sd-i"><option value="0">1.</option></select></label><div id="sd-prev"></div>
+      <div class="row-btns"><button class="btn" data-close>Abbrechen</button><button class="btn primary" id="sd-ok">Übernehmen</button></div>`);
+    const R = s.root, lists = () => Object.fromEntries(SF.map(([k]) => [k, (R.querySelector(`[data-k=${k}]`).value.match(/\d+(?:[.,]\d+)?/g) || []).map(num)]));
+    const read = () => { const l = lists(), i = +R.querySelector('#sd-i').value, v = {}; for (const k in l) v[k] = l[k].length > 1 ? l[k][i] : l[k][0]; return v; };
+    const problem = v => { const L = Object.values(lists()).filter(a => a.length > 1).map(a => a.length); if (new Set(L).size > 1) return 'Die Listen sind unterschiedlich lang: ' + [...new Set(L)].join(' und ') + ' Zahlen'; const m = ['half', 'crossW', 'neckW', 'armDepth', 'length', 'sleeve', 'cuff'].filter(k => !(v[k] > 0)); if (m.length) return 'Es fehlt noch: ' + m.map(k => SF.find(f => f[0] === k)[1]).join(', '); if (v.crossW >= v.half) return 'Die Schulterbreite muss kleiner sein als die halbe Weite'; const p = C.plan(C.fromSchematic(v), { m: 20, r: 28 }); return p.ok ? '' : p.err[0]; };
+    const upd = () => { const n = Math.max(1, ...Object.values(lists()).map(a => a.length)), sel = R.querySelector('#sd-i'); if (sel.options.length !== n) { const o = +sel.value; sel.innerHTML = Array.from({ length: n }, (_, i) => `<option value="${i}">${i + 1}. Größe</option>`).join(''); sel.value = Math.min(o, n - 1); } const v = read(), e = problem(v); R.querySelector('#sd-prev').innerHTML = e ? `<p class="hint">${esc(e)}</p>` : SB.draw(C.fromSchematic(v), { dims: true }); };
+    R.querySelectorAll('input,select').forEach(i => i.addEventListener('input', upd)); upd();
+    R.querySelector('#sd-ok').onclick = async () => {
+      const v = read(), e = problem(v); if (e) { toast(e, 3500); return; } const base = C.fromSchematic(v);
+      if (done) { s.close(); done(base); return; } const name = R.querySelector('#sd-n').value.trim() || 'Pulli'; s.close();
+      cur = await S.add('cut', Object.assign(NEW(), { name, base, figId: '', probeId: (probes()[0] || DEMO[0]).id })); ctab = 'design'; render();
+    };
   }
   const opts = (list, sel, empty) => `<option value="">${empty}</option>` + list.map(o => `<option value="${o.id}" ${o.id === sel ? 'selected' : ''}>${esc(o.label || o.name)}</option>`).join('');
   function cutDialog(src) {
     const s = sheet(`<h3>${src ? 'Schnitt duplizieren' : 'Neuer Schnitt'}</h3>${src ? '<p class="hint">Gleiches Design, anderes Garn: Die App rechnet alle Maschen und Reihen neu, damit der Pulli gleich sitzt.</p>' : ''}
       <label><span>Name</span><input type="text" id="c-n" value="${src ? esc(src.name) + ' (Kopie)' : 'Mein Pulli'}"></label>
-      <label><span>Figur</span><select id="c-f">${opts(S.data.fig, src ? src.figId : (S.data.fig[0] || {}).id, 'später wählen')}</select></label>
-      <label><span>Garn</span><select id="c-g">${opts(probes(), src ? src.probeId : (probes()[0] || {}).id, 'später wählen')}</select></label>
+      <label><span>Figur</span><select id="c-f">${opts([...S.data.fig, ...SIZES], src ? src.figId : (S.data.fig[0] || SIZES[2]).id, src && src.base ? 'aus der Schnittzeichnung' : 'später wählen')}</select></label>
+      <label><span>Garn</span><select id="c-g">${opts(allProbes(), src ? src.probeId : allProbes()[0].id, 'später wählen')}</select></label>
       <div class="row-btns"><button class="btn" data-close>Abbrechen</button><button class="btn primary" id="c-ok">Anlegen</button></div>`);
     s.root.querySelector('#c-ok').onclick = async () => {
-      const base = src ? copy(src) : { type: 'eu', ease: 10, easeArm: 8, over: {}, fit: { body: null, sleeve: null }, color: '#d9a58c' };
+      const base = src ? copy(src) : NEW(); if ($('#c-f').value) base.base = null;
       const c = Object.assign(base, { id: uid(), name: $('#c-n').value.trim() || 'Pulli', figId: $('#c-f').value, probeId: $('#c-g').value, row: {}, done: {}, asm: {} });
       s.close(); await S.add('cut', c); cur = c; ctab = 'design'; render();
     };
@@ -168,26 +195,30 @@
     ({ design: renderDesign, lekt: renderLekt, puppe: renderPuppe })[ctab](el, p);
   }
   function renderDesign(el, p) {
-    const c = cur, f = fig(c.figId), d = values(c), g = probe(c.probeId), base = d ? C.defaults(f, c.ease, c.easeArm) : null;
-    const presets = [['eng', 2], ['normal', 10], ['locker', 20], ['oversized', 32]];
-    el.innerHTML = `<div class="sec"><h3>Figur und Garn</h3>
-      <label class="ct-row"><span>Figur</span><select id="d-f">${opts(S.data.fig, c.figId, 'bitte wählen')}</select></label>
-      <label class="ct-row"><span>Garn und Nadel</span><select id="d-g">${opts(probes(), c.probeId, 'bitte wählen')}</select></label>
-      <p class="hint">${g ? `Garngruppe ${esc(group(g.garn, g))}` : ''}</p>
-      <div class="ct-row"><span>Wie locker?</span><span class="ct-seg">${presets.map(([n, v]) => `<button data-e="${v}" class="${c.ease === v ? 'on' : ''}">${n} +${v}</button>`).join('')}</span></div>
-      <label class="ct-row"><span>Bewegungsweite Brust (cm)</span><input id="d-e" inputmode="decimal" value="${de(c.ease)}"></label>
-      <label class="ct-row"><span>Bewegungsweite Oberarm (cm)</span><input id="d-ea" inputmode="decimal" value="${de(c.easeArm)}"></label></div>
+    const c = cur, f = fig(c.figId), d = values(c), g = probe(c.probeId), base = baseOf(c), own = !!c.base;
+    const presets = [['eng', 2], ['normal', 10], ['locker', 20], ['oversized', 32]], act = lastDim || 'chest';
+    el.innerHTML = `<div class="ct-design"><div class="ct-draw sec">${d ? SB.draw(d, { dims: true, act }) : ''}<div id="d-expl" class="ct-note"></div></div><div>
       ${p.err.length ? `<div class="ct-err">${p.err.map(esc).join('<br>')}</div>` : ''}${p.warn.map(w => `<div class="ct-note">⚠ ${esc(w)}</div>`).join('')}
-      ${d ? `<div class="sec"><h3>Design in cm</h3><p class="hint">Vorschläge aus den Maßen. Eigene Werte sind orange, ↺ holt den Vorschlag zurück.</p><div class="ct-fields">${C.DESIGN.map(([k, n, a, b]) => `<label class="${k in c.over ? 'own' : ''}"><span>${n}</span><input data-k="${k}" data-a="${a}" data-b="${b}" data-n="${n}" inputmode="decimal" value="${de(d[k])}">${k in c.over ? `<button class="btn ghost" data-r="${k}" title="Vorschlag ${de(base[k])}">↺</button>` : ''}</label>`).join('')}</div></div>` : ''}
-      <div class="sec"><h3>Muster</h3><p class="hint">Muster aus „Meine Muster“ oder deinen Projekten werden als Kopie eingesetzt.</p>${zone('body', 'Körper (Rücken, Vorderteil, Runde)')}${zone('sleeve', 'Ärmel')}<label class="ct-row"><span>Grundfarbe</span><input type="color" id="d-c" value="${c.color}"></label></div>
-      ${p.ok ? `<div class="sec"><h3>Ergebnis</h3>${result(p)}</div>` : ''}${d && probes().length ? `<div class="sec"><h3>Derselbe Pulli mit jedem Garn</h3>${compare(c)}</div>` : ''}`;
+      <div class="sec"><h3>Größe und Garn</h3>
+      <label class="ct-row"><span>Für wen?</span><select id="d-f">${own ? '<option value="" selected>aus der Schnittzeichnung</option>' : ''}${opts([...S.data.fig, ...SIZES], own ? '' : c.figId, 'bitte wählen').replace('<option value="">bitte wählen</option>', own ? '' : '<option value="">bitte wählen</option>')}</select></label>
+      <label class="ct-row"><span>Garn und Nadel</span><select id="d-g">${opts(allProbes(), c.probeId, 'bitte wählen')}</select></label>${g ? `<p class="hint">Garngruppe ${esc(group(g.garn, g))} · ${de(g.m)} Maschen × ${de(g.r)} Reihen auf 10 cm</p>` : ''}
+      ${own ? '' : `<div class="ct-row"><span>Schulter</span><span class="ct-seg">${[['drop', 'überschnitten'], ['slim', 'schmal']].map(([k, n]) => `<button data-st="${k}" class="${(c.style || 'drop') === k ? 'on' : ''}">${n}</button>`).join('')}</span></div>
+      <div class="ct-row"><span>Wie locker?</span><span class="ct-seg">${presets.map(([n, v]) => `<button data-e="${v}" class="${c.ease === v ? 'on' : ''}">${n}</button>`).join('')}</span></div>
+      <details ${[2, 10, 20, 32].includes(c.ease) && c.easeArm === 8 ? '' : 'open'}><summary>Lockerheit genau in cm</summary><label class="ct-row"><span>Brust: cm mehr als der Körper</span><input id="d-e" inputmode="decimal" value="${de(c.ease)}"></label><label class="ct-row"><span>Oberarm: cm mehr als der Körper</span><input id="d-ea" inputmode="decimal" value="${de(c.easeArm)}"></label></details>`}</div>
+      ${d ? `<div class="sec"><h3>Maße in cm</h3><p class="hint">Du musst hier nichts ausfüllen. Tippe ein Maß an, dann leuchtet es in der Zeichnung auf. Selbst geänderte Werte sind orange, ↺ holt den Vorschlag zurück.</p><div class="ct-fields">${C.DESIGN.map(([k, n, a, b]) => `<label class="${k in c.over ? 'own' : ''}"><span>${n}</span><input data-k="${k}" data-a="${a}" data-b="${b}" data-n="${n}" inputmode="decimal" value="${de(d[k])}">${k in c.over ? `<button class="btn ghost" data-r="${k}" title="Vorschlag ${de(base[k])}">↺</button>` : ''}</label>`).join('')}</div></div>` : ''}
+      <div class="sec"><h3>Muster</h3><p class="hint">Muster aus „Meine Muster“ oder deinen Projekten werden als Kopie eingesetzt.</p>${zone('body', 'Körper (Rücken, Vorderteil, Runde)')}${zone('sleeve', 'Ärmel')}<label class="ct-row"><span>Grundfarbe</span><input type="color" id="d-c" value="${c.color}"></label></div></div></div>
+      ${p.ok ? `<div class="sec"><h3>Das kommt mit diesem Garn heraus</h3>${result(p)}</div><div class="sec"><h3>Derselbe Pulli mit jedem Garn</h3>${compare(c)}</div>` : ''}`;
     const on = (id, fn) => { const x = el.querySelector(id); if (x) x.onchange = () => fn(x.value); };
-    on('#d-f', v => change(c, o => o.figId = v)); on('#d-g', v => change(c, o => o.probeId = v));
+    const show1 = (k, field) => { lastDim = k; el.querySelectorAll('[data-dim]').forEach(x => x.classList.toggle('on', x.dataset.dim === k)); const D = C.DESIGN.find(x => x[0] === k); $('#d-expl').innerHTML = d ? `<b>${D[1]}: ${de(d[k])} cm</b><br>${SB.EXPL[k]}` : 'Wähle eine Größe, dann siehst du hier die Zeichnung.'; if (field) { const i = el.querySelector(`input[data-k="${k}"]`); if (i) { i.focus({ preventScroll: window.innerWidth > 900 }); i.select(); } } };
+    show1(act);
+    el.querySelectorAll('[data-dim]').forEach(x => x.onclick = () => show1(x.dataset.dim, true));
+    on('#d-f', v => { if (v) change(c, o => { o.figId = v; o.base = null; }); }); on('#d-g', v => change(c, o => o.probeId = v));
     const setE = (k, v) => { v = num(v); if (!(v >= -15 && v <= 80)) { toast('Bitte −15 bis 80 cm'); render(); return; } change(c, o => o[k] = v); };
     on('#d-e', v => setE('ease', v)); on('#d-ea', v => setE('easeArm', v));
     el.querySelectorAll('[data-e]').forEach(b => b.onclick = () => setE('ease', b.dataset.e));
+    el.querySelectorAll('[data-st]').forEach(b => b.onclick = () => change(c, o => o.style = b.dataset.st));
     on('#d-c', v => { c.color = v; S.put('cut', c); });
-    el.querySelectorAll('input[data-k]').forEach(i => i.onchange = () => { const v = num(i.value); if (!(v >= +i.dataset.a && v <= +i.dataset.b)) { toast(`${i.dataset.n}: bitte ${i.dataset.a}–${i.dataset.b} cm`, 3500); render(); return; } change(c, o => o.over[i.dataset.k] = v); });
+    el.querySelectorAll('input[data-k]').forEach(i => { i.onfocus = () => show1(i.dataset.k); i.onchange = () => { const v = num(i.value); if (!(v >= +i.dataset.a && v <= +i.dataset.b)) { toast(`${i.dataset.n}: bitte ${i.dataset.a}–${i.dataset.b} cm`, 3500); render(); return; } change(c, o => o.over[i.dataset.k] = v); }; });
     el.querySelectorAll('[data-r]').forEach(b => b.onclick = e => { e.preventDefault(); change(c, o => delete o.over[b.dataset.r]); });
     el.querySelectorAll('[data-z]').forEach(b => b.onclick = () => patDialog(b.dataset.z));
     el.querySelectorAll('[data-zx]').forEach(b => b.onclick = () => change(c, o => o.fit[b.dataset.zx] = null));
@@ -196,7 +227,7 @@
   const tbl = rows => `<table class="ct-tbl">${rows.join('')}</table>`;
   const result = p => tbl(['<tr><th></th><th>Wunsch</th><th>mit diesem Garn</th></tr>', ...p.cm.map(x => `<tr><td>${x.n}</td><td>${de(x.soll)} cm</td><td>${de(x.ist)} cm</td></tr>`)]);
   function compare(c) {
-    return tbl(['<tr><th>Garn</th><th>Gruppe</th><th>Nadel</th><th>Anschlag</th><th>Körper</th><th>Ärmel</th><th>Brust cm</th></tr>', ...probes().map(g => { const p = planOf(c, g.id); return `<tr class="${g.id === c.probeId ? 'on' : ''}"><td>${esc(g.garn.name)} ${de(g.m)}×${de(g.r)}</td><td>${esc(group(g.garn, g))}</td><td>${esc(g.nadel || '?')}</td>${p.ok ? `<td>${p.n.Nn}</td><td>${p.n.N}</td><td>${p.n.Na}</td><td>${de(p.cm[0].ist)}</td>` : `<td colspan="4">${esc(p.err[0])}</td>`}</tr>`; })]);
+    return tbl(['<tr><th>Garn</th><th>Gruppe</th><th>Nadel</th><th>Anschlag</th><th>Körper</th><th>Ärmel</th><th>Brust cm</th></tr>', ...(probes().length ? probes() : DEMO).map(g => { const p = planOf(c, g.id); return `<tr class="${g.id === c.probeId ? 'on' : ''}"><td>${esc(g.garn.name)} ${de(g.m)}×${de(g.r)}</td><td>${esc(group(g.garn, g))}</td><td>${esc(g.nadel || '?')}</td>${p.ok ? `<td>${p.n.Nn}</td><td>${p.n.N}</td><td>${p.n.Na}</td><td>${de(p.cm[0].ist)}</td>` : `<td colspan="4">${esc(p.err[0])}</td>`}</tr>`; })]);
   }
   // Nur Muster, deren Reihen gleich viele Maschen behalten, passen in einen gerechneten Schnitt
   function usable(p) {
@@ -239,10 +270,11 @@
     ];
   }
   const VN = { back: 'Rücken', right: 'Rechte Schulter', left: 'Linke Schulter', front: 'Vorderteil', body: 'Körper', sleeveL: 'Linker Ärmel', sleeveR: 'Rechter Ärmel' };
+  const fracOf = (p, c, l) => { const t = l.views.reduce((a, v) => a + rowsOf(p, v).rows.length, 0); return t ? l.views.reduce((a, v) => a + Math.min(c.row[v] || 0, rowsOf(p, v).rows.length), 0) / t : 0; };
   const rowsOf = (p, v) => p.pieces[v.startsWith('sleeve') ? 'sleeve' : v];
   function renderLekt(el, p) {
     const c = cur, g = probe(c.probeId);
-    el.innerHTML = `${p.warn.map(w => `<div class="ct-note">⚠ ${esc(w)}</div>`).join('')}<div class="ct-note">Garn: <b>${esc(g.label)}</b>. Die Zahlen sind gerechnet und noch nicht nachgestrickt. Bitte vor dem Anschlagen mit einer Anleitung vergleichen, die dir gut sitzt.</div>` + lessons(p).map((l, i) => `<div class="sec ct-les ${c.done[l.k] ? 'done' : ''}" data-k="${l.k}"><h3><span class="ct-no">${c.done[l.k] ? '✓' : i + 1}</span> ${l.t}</h3><ol>${l.x.map(t => `<li>${t}</li>`).join('')}</ol><div class="row-btns">${l.views.map(v => `<button class="btn primary" data-v="${v}">${l.views.length > 1 ? VN[v] : 'Reihe für Reihe'} (${Math.min(c.row[v] || 0, rowsOf(p, v).rows.length)}/${rowsOf(p, v).rows.length})</button>`).join('')}<button class="btn" data-d>${c.done[l.k] ? 'Wieder öffnen' : 'Lektion fertig'}</button></div></div>`).join('');
+    el.innerHTML = `${p.warn.map(w => `<div class="ct-note">⚠ ${esc(w)}</div>`).join('')}<div class="ct-note">Garn: <b>${esc(g.label)}</b>. Die Zahlen sind gerechnet und noch nicht nachgestrickt. Bitte vor dem Anschlagen mit einer Anleitung vergleichen, die dir gut sitzt.</div>` + lessons(p).map((l, i) => `<div class="sec ct-les ${c.done[l.k] ? 'done' : ''}" data-k="${l.k}"><div class="ct-side">${SB.mini(values(c), { hi: l.k, frac: c.done[l.k] ? 1 : fracOf(p, c, l), done: c.done })}</div><div class="ct-lin"><h3><span class="ct-no">${c.done[l.k] ? '✓' : i + 1}</span> ${l.t}</h3><ol>${l.x.map(t => `<li>${t}</li>`).join('')}</ol><div class="row-btns">${l.views.map(v => `<button class="btn primary" data-v="${v}">${l.views.length > 1 ? VN[v] : 'Reihe für Reihe'} (${Math.min(c.row[v] || 0, rowsOf(p, v).rows.length)}/${rowsOf(p, v).rows.length})</button>`).join('')}<button class="btn" data-d>${c.done[l.k] ? 'Wieder öffnen' : 'Lektion fertig'}</button></div></div></div>`).join('');
     el.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { view = b.dataset.v; render(); });
     el.querySelectorAll('[data-d]').forEach(b => b.onclick = async () => { const k = b.closest('[data-k]').dataset.k; if (c.done[k]) delete c.done[k]; else c.done[k] = true; await S.put('cut', c); render(); });
   }
@@ -264,7 +296,7 @@
     render() {
       const p = planOf(cur); if (!p.ok) { view = null; render(); return; }
       const P = rowsOf(p, view), N = P.rows.length;
-      body().innerHTML = `<div class="ct-piece"><div class="ct-phead"><div id="pc-dir" class="dir"><span class="arrow"></span><span class="side-lbl"></span></div><div><b id="pc-row"></b><br><small id="pc-sub"></small></div></div><div class="ct-scroll"><canvas id="pc-cv"></canvas></div><div id="pc-info" class="ct-note"></div><div class="row-btns"><button class="btn" id="pc-prev">↩ zurück</button><button class="btn primary" id="pc-next">✓ Reihe fertig</button></div></div>`;
+      body().innerHTML = `<div class="ct-piece"><aside id="pc-side" class="ct-side"></aside><div class="ct-pmain"><div class="ct-phead"><div id="pc-dir" class="dir"><span class="arrow"></span><span class="side-lbl"></span></div><div><b id="pc-row"></b><br><small id="pc-sub"></small></div></div><div class="ct-scroll"><canvas id="pc-cv"></canvas></div><div id="pc-info" class="ct-note"></div><div class="row-btns"><button class="btn" id="pc-prev">↩ zurück</button><button class="btn primary" id="pc-next">✓ Reihe fertig</button></div></div></div>`;
       $('#pc-prev').onclick = () => this.go(-1); $('#pc-next').onclick = () => this.go(1);
       this.draw();
       if (N && (cur.row[view] || 0) < N) Wake.on();
@@ -280,6 +312,7 @@
       $('#pc-dir .side-lbl').textContent = fin ? 'fertig' : round && !cap ? 'Runde' : ws ? 'Rückreihe' : 'Hinreihe';
       $('#pc-row').textContent = `${VN[view]}: ${fin ? 'fertig' : `${round && !cap ? 'Runde' : 'Reihe'} ${i + 1} von ${N}`}`;
       $('#pc-sub').textContent = fin ? `${R.n} Maschen` : `${R.n} Maschen nach dieser ${round && !cap ? 'Runde' : 'Reihe'}`;
+      $('#pc-side').innerHTML = SB.mini(values(cur), { hi: view, frac: N ? i / N : 0, done: cur.done });
       const inf = []; if (!fin) {
         // Hinreihe ← beginnt rechts im Diagramm, Rückreihe → links
         const a = ws ? R.iL : R.iR, b = ws ? R.iR : R.iL; if (a) inf.push(`am Anfang ${a} zunehmen`); if (b) inf.push(`am Ende ${b} zunehmen`);
@@ -350,7 +383,7 @@
   }
   let backView = false, tryFig = null;
   function renderPuppe(el, p) {
-    const c = cur, f = fig(tryFig) || fig(c.figId), n = p.n, left = ASM.filter(a => !c.asm[a[0]]);
+    const c = cur, f = fig(tryFig) || fig(c.figId) || S.data.fig[0] || SIZES[2], n = p.n, left = ASM.filter(a => !c.asm[a[0]]);
     const seams = { right: `${n.sh} Maschen an die rechte Schulterschräge`, left: `${n.sh} Maschen an die linke Schulterschräge`, front: `${n.sh + n.e} + ${n.C} + ${n.sh + n.e} = ${n.Ns}`, body: `${n.Be} + ${n.Un} + ${n.Be} + ${n.Un} = ${n.N}`, sleeveL: `${n.edge} + ${n.Un} = ${n.Na}`, sleeveR: `${n.edge} + ${n.Un} = ${n.Na}`, neck: `${n.neckPick} Maschen` };
     const fits = f && !missing(f).length ? [['Brust', p.cm[0].ist - f.bust], ['Oberarm', n.Na / p.s - f.upperArm], ['Handgelenk', n.Nw / p.s - f.wrist], ['Schulter', n.Ns / p.s - f.shoulder], ['Körperlänge', (n.bodyR + n.ribB) / p.q - f.body], ['Armlänge', (n.armR + n.ribS) / p.q - f.arm]] : [];
     const w = Math.max(75, p.cm[0].ist / 4 + 55), box = `${-w} -42 ${2 * w} ${Math.max(125, 55 + (n.back + n.slope / 2) / p.q + (n.bodyR + n.ribB) / p.q + 12)}`;
@@ -358,7 +391,7 @@
       <div><div class="sec"><h3>Zusammensetzen</h3><p class="hint">Teil antippen oder auf die Puppe ziehen. Die App prüft, ob die Maschen zusammenpassen.</p><div class="ct-tray">${left.map(([k, nm]) => `<button class="btn" data-p="${k}">${nm}</button>`).join('') || '<b>Alles zusammengesetzt 🎉</b>'}</div>
       ${ASM.filter(a => c.asm[a[0]]).map(([k, nm]) => `<div class="ct-row"><span>✓ <b>${nm}</b> <small>${seams[k] || `${n.Be} Maschen`}</small></span><button class="btn ghost" data-u="${k}" title="Wieder abnehmen">✕</button></div>`).join('')}
       <div class="row-btns"><button class="btn" id="pp-all">Ganzen Pulli anziehen</button><button class="btn" id="pp-none">Ausziehen</button></div></div>
-      <div class="sec"><h3>Anprobe</h3><label class="ct-row"><span>Anziehen an</span><select id="pp-f">${S.data.fig.map(x => `<option value="${x.id}" ${f && x.id === f.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>${fits.length ? tbl(fits.map(([a, v]) => `<tr><td>${a}</td><td><b>${v >= 0 ? '+' : '−'}${de(Math.abs(v))} cm</b></td><td>${/länge/i.test(a) ? (Math.abs(v) < 2 ? 'passt' : v > 0 ? 'länger' : 'kürzer') : v < -2 ? 'spannt' : v < 1 ? 'anliegend' : v < 14 ? 'bequem' : 'weit'}</td></tr>`)) : '<p class="hint">Bei dieser Figur fehlen noch Maße.</p>'}</div></div></div>`;
+      <div class="sec"><h3>Anprobe</h3><label class="ct-row"><span>Anziehen an</span><select id="pp-f">${[...S.data.fig, ...SIZES].map(x => `<option value="${x.id}" ${f && x.id === f.id ? 'selected' : ''}>${x.sample ? 'Beispielgröße ' : ''}${esc(x.name)}</option>`).join('')}</select></label>${fits.length ? tbl(fits.map(([a, v]) => `<tr><td>${a}</td><td><b>${v >= 0 ? '+' : '−'}${de(Math.abs(v))} cm</b></td><td>${/länge/i.test(a) ? (Math.abs(v) < 2 ? 'passt' : v > 0 ? 'länger' : 'kürzer') : v < -2 ? 'spannt' : v < 1 ? 'anliegend' : v < 14 ? 'bequem' : 'weit'}</td></tr>`)) : '<p class="hint">Bei dieser Figur fehlen noch Maße.</p>'}</div></div></div>`;
     el.querySelector('#pp-bv').onclick = () => { backView = !backView; render(); };
     el.querySelector('#pp-f').onchange = e => { tryFig = e.target.value; render(); };
     const set = async o => { c.asm = o; await S.put('cut', c); render(); };
@@ -375,15 +408,80 @@
     });
   }
 
+  /* ---------- Vorhandene Anleitung: Schritt für Schritt mit Bild ---------- */
+  const PARTS = ['back', 'right', 'left', 'front', 'yoke', 'body', 'sleeve', 'neck', 'other', 'info'];
+  const gval = g => g.d || C.defaults(SIZES[2], 10, 8, 'drop');
+  const work = g => g.steps.map((s, i) => [s, i]).filter(([s]) => s.part !== 'info').map(([, i]) => i);
+  const show2 = (g, t) => AL.pick(t, g.sizes.length, g.si).map(x => x.all ? `<b class="ct-num" title="${esc(x.all)}">${esc(x.t)}</b>` : esc(x.t)).join('');
+  function renderGuides(el) {
+    el.innerHTML = `<div class="ct-note">Füge den Text einer Anleitung ein, die du schon hast. Er bleibt nur auf diesem Gerät. Die App zeigt dir dann Schritt für Schritt, wo am Pulli du bist, und nur die Zahlen deiner Größe.</div>
+      <div class="ct-grid">${S.data.guide.map(g => { const w = work(g), n = w.filter(i => g.done[i]).length; return `<div class="sec ct-card" data-id="${g.id}">${SB.draw(gval(g), {})}<h3>${esc(g.name)}</h3><p class="hint">${g.sizes.length ? `Größe ${esc(g.sizes[g.si])} · ` : ''}${n} von ${w.length} Schritten</p><div class="row-btns"><button class="btn primary" data-a="open">Öffnen</button><button class="btn ghost" data-a="more">⋯</button></div></div>`; }).join('') || '<p class="hint">Noch keine Anleitung.</p>'}</div><div class="row-btns"><button class="btn primary" id="gd-new">+ Anleitung einfügen</button></div>`;
+    el.querySelector('#gd-new').onclick = () => guideDialog(null);
+    el.querySelectorAll('[data-id]').forEach(x => { const g = S.data.guide.find(y => y.id === x.dataset.id); x.querySelector('[data-a=open]').onclick = () => { guide = g; render(); }; x.querySelector('[data-a=more]').onclick = () => guideMenu(g); });
+  }
+  function guideMenu(g) {
+    const s = sheet(`<h3>${esc(g.name)}</h3><div class="menu-list"><button class="btn" data-m="size">Größe ändern</button><button class="btn" data-m="draw">Schnittzeichnung dazu eintragen</button><button class="btn" data-m="text">Text ändern</button><button class="btn" data-m="ren">Umbenennen</button><button class="btn danger" data-m="del">Löschen</button><button class="btn ghost" data-close>Abbrechen</button></div>`);
+    s.root.querySelectorAll('[data-m]').forEach(b => b.onclick = async () => {
+      s.close(); const m = b.dataset.m;
+      if (m === 'ren') { const n = await ask('Neuer Name', { input: g.name, ok: 'Speichern' }); if (n && n.trim()) g.name = n.trim(); }
+      if (m === 'draw') { schemaDialog(async d => { g.d = d; await S.put('guide', g); render(); }); return; }
+      if (m === 'text') { guideDialog(g); return; } if (m === 'size') { sizeDialog2(g); return; }
+      if (m === 'del') { if (await ask(`„${g.name}“ löschen?`, { text: 'Text und Fortschritt sind danach weg.', ok: 'Löschen', danger: true })) { await S.del('guide', g); if (guide === g) guide = null; } render(); return; }
+      await S.put('guide', g); render();
+    });
+  }
+  function sizeDialog2(g) {
+    const s = sheet(`<h3>Größe</h3><p class="hint">Alle Größen der Anleitung in der Reihenfolge, wie sie dort stehen. Daran erkennt die App, welche Zahl für dich gilt.</p><label><span>Größen</span><input type="text" id="z-l" value="${esc(g.sizes.join(' - '))}" placeholder="S - M - L"></label><label><span>Meine Größe</span><select id="z-i"></select></label><div class="row-btns"><button class="btn" data-close>Abbrechen</button><button class="btn primary" id="z-ok">Speichern</button></div>`);
+    const list = () => $('#z-l').value.split(/\s*[-–—,;]\s*|\s+/).map(x => x.trim()).filter(Boolean), draw = () => { const l = list(), o = +$('#z-i').value || 0; $('#z-i').innerHTML = l.map((x, i) => `<option value="${i}">${esc(x)}</option>`).join('') || '<option value="0">nur eine Größe</option>'; $('#z-i').value = Math.min(o, Math.max(0, l.length - 1)); };
+    draw(); $('#z-i').value = g.si; $('#z-l').oninput = draw;
+    s.root.querySelector('#z-ok').onclick = async () => { g.sizes = list(); g.si = +$('#z-i').value || 0; s.close(); if (S.data.guide.includes(g)) await S.put('guide', g); render(); };
+  }
+  function guideDialog(g) {
+    const s = sheet(`<h3>${g ? 'Text ändern' : 'Anleitung einfügen'}</h3>${g ? '' : '<label><span>Name</span><input type="text" id="gx-n" value="Meine Anleitung"></label>'}<p class="hint">Text der Anleitung kopieren und hier einfügen. Überschriften wie RÜCKENTEIL oder ÄRMEL bitte mit einfügen, daran erkennt die App die Teile.</p><textarea id="gx-t" rows="12" style="width:100%">${g ? esc(g.raw) : ''}</textarea><div class="row-btns"><button class="btn" data-close>Abbrechen</button><button class="btn primary" id="gx-ok">${g ? 'Neu einteilen' : 'Weiter'}</button></div>`);
+    s.root.querySelector('#gx-ok').onclick = async () => {
+      const raw = $('#gx-t').value, steps = AL.split(raw); if (!steps.length) { toast('Bitte den Text der Anleitung einfügen'); return; }
+      if (g) { if (Object.keys(g.done).length && !await ask('Neu einteilen?', { text: 'Dein Fortschritt und geänderte Schritte in dieser Anleitung gehen dabei verloren.', ok: 'Neu einteilen', danger: true })) return; Object.assign(g, { raw, steps, done: {}, cnt: {}, pos: 0 }); s.close(); await S.put('guide', g); guide = g; render(); return; }
+      const n = { id: uid(), name: $('#gx-n').value.trim() || 'Anleitung', raw, steps, sizes: AL.findSizes(raw), si: 0, pos: 0, done: {}, cnt: {}, d: null }; s.close(); await S.add('guide', n); guide = n; render(); if (n.sizes.length > 1 || /\d+\s*[-–]\s*\d+\s*[-–]\s*\d+/.test(raw)) sizeDialog2(n);
+    };
+  }
+  function renderGuide() {
+    const g = guide, w = work(g); if (!w.length) { body().innerHTML = `<div class="ct-note">In diesem Text wurden keine Strickschritte erkannt, nur Angaben zum Nachschlagen.</div><div class="row-btns"><button class="btn" id="gv-m">Text oder Teile ändern</button></div>`; $('#gv-m').onclick = () => guideMenu(g); return; }
+    if (!w.includes(g.pos)) g.pos = w.find(i => i >= g.pos) ?? w[w.length - 1];
+    const k = w.indexOf(g.pos), st = g.steps[g.pos], mine = AL.plain(st.text, g.sizes.length, g.si), same = w.filter(i => g.steps[i].part === st.part && g.steps[i].title === st.title), doneParts = {};
+    for (const pt of PARTS) { const a = w.filter(i => g.steps[i].part === pt); if (a.length && a.every(i => g.done[i])) doneParts[pt] = true; }
+    const F = AL.facts(mine), A = AL.actions(mine), rows = F.find(f => f.u === 'Reihen' || f.u === 'Runden'), cnt = g.cnt[g.pos] || 0, next = w[k + 1];
+    body().innerHTML = `<div class="ct-gbar"><i style="width:${(100 * w.filter(i => g.done[i]).length / w.length).toFixed(1)}%"></i></div><div class="ct-guide"><aside class="ct-side big">${SB.mini(gval(g), { hi: st.part, frac: (same.filter(i => g.done[i]).length + (rows && !g.done[g.pos] ? Math.min(1, cnt / num(rows.n)) : 0)) / same.length, done: doneParts })}</aside>
+      <div><div class="sec ct-now"><small>${esc(st.title)} · Schritt ${k + 1} von ${w.length}${g.done[g.pos] ? ' · ✓ erledigt' : ''}</small>
+        ${A.length ? `<div class="ct-acts">${A.map(a => `<span><b>${a.icon}</b>${a.name}</span>`).join('')}</div>` : ''}${F.length ? `<div class="ct-facts">${F.slice(0, 6).map(f => `<span><b>${esc(f.n)}</b> ${f.u}</span>`).join('')}</div>` : ''}
+        <p class="ct-txt">${show2(g, st.text)}</p>
+        <div class="ct-cnt"><button class="btn" id="gv-cm">−</button><span><b>${cnt}</b>${rows ? ` von ${esc(rows.n)} ${rows.u}` : ' gezählt'}</span><button class="btn" id="gv-cp">+</button></div>
+        <div class="row-btns"><button class="btn" id="gv-prev" ${k ? '' : 'disabled'}>‹ zurück</button><button class="btn primary" id="gv-next">${next === undefined ? '✓ Fertig' : '✓ Erledigt, weiter'}</button></div>
+        ${next !== undefined ? `<p class="hint">Danach${g.steps[next].title !== st.title ? ` (<b>${esc(g.steps[next].title)}</b>)` : ''}: ${show2(g, g.steps[next].text.slice(0, 160))}${g.steps[next].text.length > 160 ? ' …' : ''}</p>` : ''}</div>
+      <div class="row-btns"><button class="btn" id="gv-ed">✎ Schritt ändern</button><button class="btn" id="gv-m">⋯ Größe, Text, Zeichnung</button></div></div></div>
+      <details class="sec"><summary>Alle Schritte</summary><ol class="ct-all">${w.map(i => `<li class="${g.done[i] ? 'done' : ''} ${i === g.pos ? 'on' : ''}" data-i="${i}"><small>${esc(g.steps[i].title)} · ${SB.PART[g.steps[i].part]}</small><br>${show2(g, g.steps[i].text)}</li>`).join('')}</ol></details>
+      ${g.steps.some(s => s.part === 'info') ? `<details class="sec"><summary>Nachschlagen (Garn, Maschenprobe, Tipps)</summary>${g.steps.map((s, i) => s.part === 'info' ? `<p data-info="${i}"><small>${esc(s.title)}</small><br>${show2(g, s.text)}</p>` : '').join('')}</details>` : ''}`;
+    const go = async i => { g.pos = i; await S.put('guide', g); render(); body().scrollTop = 0; };
+    $('#gv-prev').onclick = () => go(w[k - 1]);
+    $('#gv-next').onclick = async () => { g.done[g.pos] = true; if (next === undefined) { await S.put('guide', g); render(); toast('🎉 Das war der letzte Schritt!', 3000); } else go(next); };
+    const c = d => { const v = Math.max(0, cnt + d); if (v) g.cnt[g.pos] = v; else delete g.cnt[g.pos]; S.put('guide', g); render(); }; $('#gv-cm').onclick = () => c(-1); $('#gv-cp').onclick = () => c(1);
+    $('#gv-ed').onclick = () => stepDialog(g, g.pos); $('#gv-m').onclick = () => guideMenu(g);
+    body().querySelectorAll('[data-i]').forEach(li => li.onclick = () => go(+li.dataset.i)); body().querySelectorAll('[data-info]').forEach(x => x.ondblclick = () => stepDialog(g, +x.dataset.info));
+    Wake.on();
+  }
+  function stepDialog(g, i) {
+    const st = g.steps[i], s = sheet(`<h3>Schritt ändern</h3><label><span>Gehört zu</span><select id="st-p">${PARTS.map(p => `<option value="${p}" ${p === st.part ? 'selected' : ''}>${SB.PART[p]}</option>`).join('')}</select></label><label><span>Für alle Schritte unter „${esc(st.title)}“</span><input type="checkbox" id="st-all" checked></label><textarea id="st-t" rows="6" style="width:100%">${esc(st.text)}</textarea><div class="row-btns"><button class="btn" data-close>Abbrechen</button><button class="btn primary" id="st-ok">Speichern</button></div>`);
+    s.root.querySelector('#st-ok').onclick = async () => { const p = $('#st-p').value, t = $('#st-t').value.trim(); if (!t) { toast('Der Text darf nicht leer sein'); return; } if ($('#st-all').checked) g.steps.forEach(x => { if (x.title === st.title) x.part = p; }); st.part = p; st.text = t; s.close(); await S.put('guide', g); render(); };
+  }
+
   /* ---------- Einstieg ---------- */
   async function enter() {
     try { if (!S.db) { await S.open(); await S.load(); } render(); }
     catch (e) { body().innerHTML = `<div class="ct-err">Speicher nicht verfügbar: ${esc(e && e.message)}</div>`; }
   }
-  $('#cut-back').onclick = () => { Wake.off(); if (view) { view = null; render(); } else if (cur) { cur = null; tryFig = null; render(); } else show('list'); };
+  $('#cut-back').onclick = () => { Wake.off(); if (view) { view = null; render(); } else if (guide) { guide = null; tab = 'guide'; render(); } else if (cur) { cur = null; tryFig = null; tab = 'cut'; render(); } else show('list'); };
   $('#btn-cut').onclick = () => { show('cut'); enter(); };
   window.addEventListener('resize', () => { if (screenNow === 'cut' && view && $('#pc-cv')) Piece.draw(); });
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && screenNow === 'cut' && view) Wake.on(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && screenNow === 'cut' && (view || guide)) Wake.on(); });
   document.addEventListener('keydown', e => { if (screenNow !== 'cut' || !view || document.querySelector('.sheet-bg')) return; if (e.key === 'ArrowUp') { e.preventDefault(); Piece.go(1); } if (e.key === 'ArrowDown') { e.preventDefault(); Piece.go(-1); } });
-  window.Schnitt = { S, planOf, seamOk, symAt, usable, lessons, get cur() { return cur; }, get view() { return view; }, nav(c, t, v) { cur = c; ctab = t || 'design'; view = v || null; render(); } };
+  window.Schnitt = { S, planOf, seamOk, symAt, usable, lessons, get cur() { return cur; }, get guide() { return guide; }, get view() { return view; }, nav(c, t, v) { guide = null; cur = c; ctab = t || 'design'; view = v || null; render(); } };
 })();

@@ -5,10 +5,10 @@ let seed = 7; const rnd = (a, b) => { seed = (seed * 1664525 + 1013904223) % 429
 let checks = 0; const fails = new Map();
 const ok = (c, msg, ctx) => { checks++; if (!c) { const f = fails.get(msg) || { n: 0, ctx }; f.n++; fails.set(msg, f); } };
 const GAUGES = [{ m: 6, r: 9 }, { m: 8, r: 12 }, { m: 10, r: 10 }, { m: 10, r: 14 }, { m: 13, r: 20 }, { m: 13, r: 17 }, { m: 17, r: 22 }, { m: 21, r: 28 }, { m: 24, r: 32 }, { m: 28, r: 36 }, { m: 32, r: 44 }];
-let capN = 0, capOk = 0, plans = 0, refused = 0; const reasons = {};
+let sizeN = 0, sizeOk = 0, capN = 0, capOk = 0, plans = 0, refused = 0; const reasons = {};
 for (let t = 0; t < 4000; t++) {
   const bust = rnd(74, 135), fig = { bust, shoulder: rnd(33, 48), neck: rnd(32, 44), armhole: rnd(16, 24), upperArm: bust * rnd(0.28, 0.36), wrist: rnd(14, 19), body: rnd(20, 50), arm: rnd(38, 52) };
-  const d = C.defaults(fig, rnd(-2, 35), rnd(2, 16));
+  const ease = rnd(-2, 35), d = C.defaults(fig, ease, rnd(2, 16), t % 2 ? 'drop' : 'slim');
   if (t % 3 === 0) { d.hem = C.r1(d.chest * rnd(0.85, 1.2)); d.frontNeck = rnd(3, 20); d.drop = rnd(2, 7); d.underarm = rnd(1, 10); d.capH = rnd(3, 22); d.neckW = rnd(12, 26); }
   for (const g of GAUGES) {
     const opt = t % 5 === 0 ? { bodyTile: 1 + t % 14, sleeveTile: 1 + t % 8 } : {};
@@ -52,6 +52,17 @@ for (let t = 0; t < 4000; t++) {
 for (const [m, g] of [[30, 'feiner als A'], [26, 'A'], [23, 'A'], [22, 'B'], [20, 'B'], [19, 'C'], [16, 'C'], [15, 'D'], [13, 'D'], [12, 'D'], [11, 'E'], [10, 'E'], [9, 'E'], [8, 'F'], [5, 'F'], [4, 'gröber als F']]) ok(C.yarnGroup(m) === g, 'Garngruppe ' + m, '');
 for (const bad of [{}, { m: 0, r: 20 }, { m: NaN, r: 20 }, null]) ok(!C.plan(C.defaults({ bust: 90, shoulder: 38, neck: 36, armhole: 19, upperArm: 28, wrist: 16, body: 35, arm: 45 }, 10, 6), bad).ok, 'unsinnige Maschenprobe angenommen', '');
 ok(!C.plan(C.defaults({}, 10, 6), { m: 13, r: 20 }).ok, 'leere Figur angenommen', '');
+for (const f of C.SIZES) for (const st of ['drop', 'slim']) for (const e of [2, 10, 20, 32]) for (const g of GAUGES) {
+  const d = C.defaults(f, e, 8, st), p = C.plan(d, g), ctx = JSON.stringify({ f: f.name, st, e, g, w: p.warn, err: p.err });
+  ok(p.ok, 'Beispielgroesse wird abgelehnt', ctx); if (st === 'drop') ok(Math.abs(d.chest / 2 - d.underarm - d.crossW) < 0.11, 'ueberschnitten: Schulter + Steg = halbe Weite', ctx);
+  sizeN++; if (!p.warn.length) sizeOk++;
+}
+for (let t = 0; t < 400; t++) { // Schnittzeichnung: Gesamtmasse muessen genau wieder herauskommen
+  const half = C.r1(rnd(44, 80)), v = { half, crossW: C.r1(half - rnd(2, 12)), neckW: 16, armDepth: C.r1(rnd(19, 28)), length: C.r1(rnd(55, 76)), sleeve: C.r1(rnd(48, 62)), cuff: C.r1(rnd(9, 20)), ribBody: 4, ribSleeve: 4 }, d = C.fromSchematic(v), ctx = JSON.stringify({ v, d });
+  ok(Math.abs(d.chest / 2 - v.half) < .06 && Math.abs(d.crossW - v.crossW) < .11, 'Zeichnung Breite', ctx); ok(Math.abs(d.drop + d.armDepth + d.bodyLen - v.length) < .11, 'Zeichnung Laenge', ctx); ok(Math.abs(d.sleeveLen + d.capH - v.sleeve) < .11, 'Zeichnung Aermel', ctx);
+  for (const g of GAUGES) ok(C.plan(d, g).ok, 'Zeichnung wird abgelehnt', ctx + JSON.stringify(g) + JSON.stringify(C.plan(d, g).err));
+}
+console.log('Beispielgroessen ohne Warnung:', sizeOk + ' von ' + sizeN);
 console.log('Armkugel mit Standardhoehe passend:', (100 * capOk / capN).toFixed(1) + ' %');
 console.log(`Schnitte ${plans}, abgelehnt ${refused}, Pruefungen ${checks}`); console.log('Ablehnungen', reasons);
 if (fails.size) { for (const [k, v] of fails) console.log('FEHLER', k, v.n + 'x', v.ctx.slice(0, 520)); process.exit(1); }
