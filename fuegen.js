@@ -1,6 +1,7 @@
 'use strict';
 /* Mehrere Teile zusammenfügen (z. B. rechtes Vorderteil + 12 neue Maschen + linkes Vorderteil).
-   l.cont.join = { blocks: [{ t: 'part'|'new', src, n, from, row, name }], ws: ''|'H'|'R', sig, lay, w, ends }
+   sh = von Hand verschoben (Maschen, + nach rechts)
+   l.cont.join = { blocks: [{ t: 'part'|'new', src, n, from, row, name, sh }], ws: ''|'H'|'R', sig, lay, w, ends }
    src = 'les:<id>' Lektion · 'pat:<id>' Muster dieser Lektion · '*k' / '*p' rechts / links
    n, from, row leer = automatisch. Reihenfolge der Blöcke: von links nach rechts in der Strickschrift.
    Daraus entsteht eine normale Anordnung; Elemente heißen j<Block>_<Nr>. */
@@ -78,7 +79,7 @@ const Join = {
     if (f && f.on) { if (!(+f.start) || f.start === J.w) Object.assign(f, { start: pl.w, at: 0 }); }
     else if (J.w == null && edge[0] && edge[1] && edge[0].edgeSym === edge[1].edgeSym && +edge[0].edge === +edge[1].edge) l.form = { on: true, start: pl.w, at: 0, edge: edge[0].edge, edgeSym: edge[0].edgeSym, lean: edge[0].lean || '', grow: null, steps: [] };
     delete l.mir;
-    delete J.pos; Object.assign(J, { sig: pl.sig, lay: this.layKey(l), w: pl.w }); this.pin(l);
+    delete J.rev; J.blocks.forEach(b => { delete b.sh; }); Object.assign(J, { sig: pl.sig, lay: this.layKey(l), w: pl.w });
     this.values(l, pl); invalidateMasks(l); l.vk = null;
     return true;
   },
@@ -102,6 +103,7 @@ const Join = {
     for (const b of l.cont.join.blocks) { const s = this.src(l, b); if (s.X) invalidateMasks(s.X); }
     const J = l.cont.join, pl = this.plan(l), old = JSON.stringify(l.cont);
     if (pl.err) return pl;
+    delete J.pos; J.wid = pl.bs.map(b => b.w);
     if (this.stale(l, pl) && !Weiter.begun(l) && J.sig !== '' && (!J.lay || J.lay === this.layKey(l))) this.make(l, pl);
     else if (!Weiter.begun(l) && J.sig) this.values(l, pl);
     if (JSON.stringify(l.cont) !== old) saveSoon();
@@ -144,8 +146,9 @@ const Join = {
     return `<p class="hint">Die Teile liegen von links nach rechts, so wie du sie in der Strickschrift siehst. Leere Felder rechnet die App selbst aus.</p>${rows}
       <div class="row-btns"><button class="btn" data-ja="part">+ Teil</button><button class="btn" data-ja="new">+ Neue Maschen</button><button class="btn" data-ja="flip">Seiten tauschen</button></div>
       ${l.round ? '' : `<div class="fm-row"><label>Erste Reihe <select data-jn="-1" data-f="ws">${[['', auto ? `automatisch (${auto})` : 'wie eingestellt'], ['H', 'Hinreihe'], ['R', 'Rückreihe']].map(([v, t]) => `<option value="${v}" ${(J.ws || '') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label></div>`}
-      ${pl.err ? '<p class="fm-err">Es fehlt noch etwas, siehe oben.</p>' : `<p class="fm-ok">${pl.bs.map(b => b.w).join(' + ')} = ${pl.w} Maschen${l.cont.rows ? ` · insgesamt Reihe ${l.cont.rows + 1}` : ''}</p>`}
-      ${!pl.err && wait ? `<p class="fm-warn">${Weiter.begun(l) ? 'Hier ist schon gestrickt' : 'Du hast die Anordnung selbst geändert'}, darum bleibt sie erst einmal so.</p><div class="row-btns"><button class="btn" data-ja="make">Neu zusammensetzen</button></div>` : ''}`;
+      ${pl.err ? '<p class="fm-err">Es fehlt noch etwas, siehe oben.</p>' : `<p class="fm-ok">${pl.bs.map(b => b.w).join(' + ')} = ${pl.w} Maschen${J.blocks.some(b => b.sh) ? ' · Teile von Hand verschoben' : ''}${l.cont.rows ? ` · insgesamt Reihe ${l.cont.rows + 1}` : ''}</p>`}
+      ${!pl.err && wait ? `<p class="fm-warn">${Weiter.begun(l) ? 'Hier ist schon gestrickt' : 'Du hast die Anordnung selbst geändert'}, darum bleibt sie erst einmal so.</p>` : ''}${this.warn(l, pl) ? `<p class="fm-warn">${this.warn(l, pl)} Gehen Maschen in ein anderes Muster mit hinein, prüf die Zahl der neuen Maschen oben.</p><div class="row-btns"><button class="btn ghost" data-ja="fine">Stimmt so, nicht mehr anzeigen</button></div>` : ''}
+      ${!pl.err && (wait || this.diff(l, pl)) ? '<div class="row-btns"><button class="btn" data-ja="make">Neu zusammensetzen</button></div>' : ''}`;
   },
   bind(body, l, done) {
     const J = l.cont.join, B = J.blocks, ch = () => { this.refresh(l); done(); };
@@ -161,9 +164,10 @@ const Join = {
       if (a === 'down') [B[k + 1], B[k]] = [B[k], B[k + 1]];
       if (a === 'del') B.splice(k, 1);
       if (a === 'flip') B.reverse();
+      if (a === 'fine') J.fine = this.diffText(l, this.plan(l));
       if (a === 'part') B.push({ t: 'part', src: '', n: '', from: '', row: '', name: '' });
       if (a === 'new') B.push({ t: 'new', src: '*k', n: 12, from: '', row: '', name: '' });
-      if (a === 'make') { if (!await ask('Neu zusammensetzen?', { text: 'Die Anordnung dieser Lektion wird aus den Teilen neu gebaut. Deine gezeichneten Muster bleiben.', ok: 'Zusammensetzen' })) return; this.make(l); }
+      if (a === 'make') { if (!await ask('Neu zusammensetzen?', { text: 'Die Anordnung dieser Lektion wird aus den Teilen neu gebaut. Deine gezeichneten Muster bleiben.', ok: 'Zusammensetzen' })) return; const old = [...l.layout]; if (this.make(l)) { Schieben.push(l, old); Proj.sel = -1; } }
       ch();
     });
   },
@@ -183,12 +187,24 @@ const Join = {
   },
 
   /* ---------- Strick-Ansicht ---------- */
-  // erste Spalte eines Blocks in der Anordnung (auch wenn sie umsortiert wurde)
-  // Wo die Teile darunter liegen, steht fest, auch wenn Muster verschoben werden (pos = erste Spalte und Breite je Block)
-  pin(l) { const J = l.cont && l.cont.join; if (!J || J.pos || !J.blocks.length || Basis.width(l) !== J.w) return; const p = J.blocks.map((b, k) => { const a = this.at(l, { shape: { eL: 0 } }, k); return [a, this.wide(l, k)]; }); if (p.every(x => x[0] >= 0)) J.pos = p; },
-  pos(l, k) { const J = l.cont.join; return J.pos && J.pos.length === J.blocks.length && Basis.width(l) === J.w ? J.pos[k] : null; },
-  wide(l, k) { const p = this.pos(l, k); return p ? p[1] : l.layout.filter(it => String(it.id).startsWith(`j${k}_`)).reduce((s, it) => s + Basis.itemW(l, it), 0); },
-  at(l, lay, k) { const p = this.pos(l, k); if (p) return lay.shape.eL + p[0]; let w = 0; for (const it of l.layout) { if (String(it.id).startsWith(`j${k}_`)) return lay.shape.eL + w; w += it.kind === 'plain' ? it.n : (patById(l, it.pid) || { w: 0 }).w; } return -1; },
+  /* Wo die Teile darunter liegen, steht durch das Gestrickte fest: erst Block 1, dann Block 2 … (J.wid = Breiten).
+     Die Anordnung darüber darf geändert werden, die Teile bleiben liegen. */
+  pos(l, k) {
+    const J = l.cont.join; if (!J.wid || J.wid.length !== J.blocks.length) J.wid = this.plan(l).bs.map(b => b.w);
+    const w = J.wid, i = J.rev ? w.length - 1 - k : k, o = J.rev ? [...w].reverse() : w;
+    return [o.slice(0, i).reduce((a, b) => a + b, 0), w[k]];
+  },
+  at(l, lay, k) { return (lay.shape.on ? lay.shape.lo(0) : 0) + this.pos(l, k)[0] + (+l.cont.join.blocks[k].sh || 0); },
+  // Platz zwischen den beiden Nachbarteilen eines Blocks mit neuen Maschen: [erste Spalte, Breite]
+  gap(l, lay, k) {
+    const B = l.cont.join.blocks, d = l.cont.join.rev ? -1 : 1, p = B[k - d], q = B[k + d], a = this.at(l, lay, k), w = this.pos(l, k)[1];
+    if (!p || !q || p.t !== 'part' || q.t !== 'part') return [a, w];
+    const x = this.at(l, lay, k - d) + this.pos(l, k - d)[1]; return [x, this.at(l, lay, k + d) - x];
+  },
+  // Hat die Strickschrift so viele Maschen wie die Teile zusammen?
+  diff(l, pl) { if (pl.err || !l.layout.length) return 0; invalidateMasks(l); return rowStitchCols(knitLayout(l, 4), 0).length - pl.w; },
+  warn(l, pl) { const t = this.diffText(l, pl); return t && t !== l.cont.join.fine ? t : ''; },
+  diffText(l, pl) { const d = this.diff(l, pl); return d ? `Die Strickschrift hat ${pl.w + d} Maschen, die Teile ergeben zusammen ${pl.w}. ${d < 0 ? (d < -1 ? `Es fehlen ${-d} Maschen.` : 'Es fehlt 1 Masche.') : d > 1 ? `Das sind ${d} Maschen zu viel.` : 'Das ist 1 Masche zu viel.'}` : ''; },
   fakes: new Map(),
   // Teil, das nicht in der App liegt: aus Muster und Reihenzahl nachgebaut
   fake(l, b, r) {
@@ -201,10 +217,10 @@ const Join = {
     const out = [], J = l.cont.join, B = J.blocks;
     B.forEach((b, k) => {
       if (b.t !== 'part') return;
-      const a = this.at(l, lay, k), r = a < 0 ? null : this.block(l, b); if (!r || r.err) return;
+      const a = this.at(l, lay, k), r = this.block(l, b); if (r.err) return;
       const e = r.next - 1, gc = Basis.gcAt(lay, a);
-      if (r.s.X) out.push({ X: r.s.X, lay: r.lay, end: e, dx: gc - r.gc, dy: startAbs(l) - 1 - e });
-      else { const X = this.fake(l, b, r); if (X) { const lx = knitLayout(X, e + 4); out.push({ X, lay: lx, end: e, dx: gc - lx.g[0], dy: startAbs(l) - 1 - e }); } }
+      if (r.s.X) out.push({ k, X: r.s.X, lay: r.lay, end: e, dx: gc - r.gc, dy: startAbs(l) - 1 - e });
+      else { const X = this.fake(l, b, r); if (X) { const lx = knitLayout(X, e + 4); out.push({ k, X, lay: lx, end: e, dx: gc - lx.g[0], dy: startAbs(l) - 1 - e }); } }
     });
     return out;
   },
@@ -213,18 +229,56 @@ const Join = {
     const l = lay.pr, y = V.rowY(V.dMin) + V.v.cs;
     l.cont.join.blocks.forEach((b, k) => {
       if (b.t !== 'new') return;
-      const a = this.at(l, lay, k); if (a < 0) return;
-      const w = this.wide(l, k);
-      const x0 = V.colX(Basis.gcAt(lay, a)), x1 = V.colX(Basis.gcAt(lay, a + w - 1) + 1), t = `${w} neue M`;
+      const [a, w] = this.gap(l, lay, k); if (w < 1) return;
+      const x0 = V.colX(Basis.gcAt(lay, a)), x1 = V.colX(Basis.gcAt(lay, a + w - 1) + 1), t = w === this.pos(l, k)[1] ? `${w} neue M` : `${w} M Platz`;
       ctx.fillStyle = '#185FA5'; ctx.fillRect(x0, y + 1, x1 - x0, 4);
       ctx.font = `bold 11px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; const tw = ctx.measureText(t).width + 10;
       pill(ctx, (x0 + x1) / 2 - tw / 2, y + 8, { w: tw, h: 18 }, '#185FA5'); ctx.fillStyle = '#fff'; ctx.fillText(t, (x0 + x1) / 2, y + 18);
     });
   },
+  /* Blasse Teile nach links und rechts verschieben */
+  sel: 0,
+  parts(l) { return Basis.pieces(l, knitLayout(l, Math.max(0, l.abs) + 4)).filter(b => b.top); },
+  hit(V, x, y) {
+    const l = cur, cs = V.v.cs, gc = (x - V.M.l - V.v.ox) / cs, v = Math.ceil((V.M.t + V.v.oy - y) / cs); if (v >= startAbs(l)) return -1;
+    const P = this.parts(l).map(b => [b.k, b.lay.lo(Math.max(0, b.end)) + b.dx, b.lay.hi(Math.max(0, b.end)) + b.dx]), p = P.find(q => gc >= q[1] && gc < q[2]);
+    return p ? p[0] : -1;
+  },
+  shift(k, d) { const l = cur, b = l.cont.join.blocks[k]; if (!b || !d) return; if (l.place && l.place.fix) { toast('Fixiert. Zum Schieben erst lösen.'); return; } b.sh = clamp((+b.sh || 0) + d, -300, 300); if (!b.sh) delete b.sh; saveSoon(); knitView.draw(); this.bar($('#mv-knit'), l); },
+  frame(V, ctx, lay) {
+    const b = this.under(lay.pr, lay).find(x => x.k === this.sel); if (!b) return;
+    const e = Math.max(0, b.end), x0 = V.colX(b.lay.lo(e) + b.dx), x1 = V.colX(b.lay.hi(e) + b.dx), y0 = V.rowY(b.end + b.dy), y1 = Math.min(V.rowY(startAbs(b.X) + b.dy) + V.v.cs, V.H - V.M.b - 2);
+    ctx.strokeStyle = '#2d6a8a'; ctx.lineWidth = 3; ctx.setLineDash([9, 6]); ctx.strokeRect(x0, y0 + 2, x1 - x0, Math.max(10, y1 - y0 - 2)); ctx.setLineDash([]); ctx.lineWidth = 1;
+  },
+  bar(el, l) {
+    const B = l.cont.join.blocks, P = B.map((b, k) => k).filter(k => B[k].t === 'part'); if (!P.length) return;
+    if (!P.includes(this.sel)) this.sel = P[P.length - 1];
+    const b = B[this.sel], s = +b.sh || 0, lay = knitLayout(l, 4), n = B.findIndex((x, k) => x.t === 'new' && this.gap(l, lay, k)[1] !== this.pos(l, k)[1]), g = n < 0 ? 0 : this.gap(l, lay, n)[1];
+    el.hidden = false;
+    el.innerHTML = `<select data-p>${P.map(k => `<option value="${k}" ${k === this.sel ? 'selected' : ''}>${esc(this.nameOf(l, B[k]))}</option>`).join('')}</select>
+      <button class="btn" data-v="-1" title="Nach links">◀</button><button class="btn" data-v="1" title="Nach rechts">▶</button>
+      <span>${s ? `${Math.abs(s)} M nach ${s < 0 ? 'links' : 'rechts'}` : 'nicht verschoben'}</span>${s ? '<button class="btn ghost" data-0>Zurück auf 0</button>' : ''}
+      ${g > 0 ? `<button class="btn" data-n>${g} neue Maschen eintragen</button>` : ''}
+      <button class="btn primary" data-fix>🔒 Hier fixieren</button><button class="btn ghost" data-x>Fertig</button>`;
+    const q = x => el.querySelector(x);
+    q('[data-p]').onchange = e => { this.sel = +e.target.value; this.bar(el, l); knitView.draw(); };
+    el.querySelectorAll('[data-v]').forEach(x => x.onclick = () => this.shift(this.sel, +x.dataset.v));
+    if (q('[data-0]')) q('[data-0]').onclick = () => this.shift(this.sel, -s);
+    if (q('[data-n]')) q('[data-n]').onclick = () => this.setGap(l, n, g);
+    q('[data-fix]').onclick = () => Basis.fix();
+    q('[data-x]').onclick = () => { Basis.moving = false; saveNow(); Basis.bar(); Lek.strip(); knitView.draw(); };
+  },
+  // Platz zwischen den Teilen als neue Maschen übernehmen. Die Teile bleiben dabei, wo sie liegen.
+  setGap(l, n, g) {
+    const B = l.cont.join.blocks, at = B.map((b, k) => this.pos(l, k)[0] + (+b.sh || 0));
+    B[n].n = g; const pl = this.plan(l); if (!pl.err) l.cont.join.wid = pl.bs.map(b => b.w);
+    B.forEach((b, k) => { if (b.t !== 'part') { delete b.sh; return; } const s = at[k] - this.pos(l, k)[0]; if (s) b.sh = s; else delete b.sh; });
+    this.refresh(l); saveNow(); Knit.update(); Lek.strip(); this.bar($('#mv-knit'), l); toast(`${g} neue Maschen eingetragen`);
+  },
   // Reihenfolge beim Stricken der ersten Reihe
   note(l) {
     const B = l.cont.join.blocks, ws = wsOfAbs(l, 0), right = (SET.rsArrow === '→') !== ws, pl = this.plan(l); if (pl.err) return '';
     const t = B.map((b, k) => b.t === 'new' ? `${pl.bs[k].w} M neu anschlagen` : `${pl.bs[k].w} M „${esc(this.nameOf(l, b))}“`); if (!right) t.reverse();
-    return `<p class="gz-note">Erste Reihe${l.round ? '' : ws ? ' (Rückreihe)' : ' (Hinreihe)'}: ${t.join(', dann ')}.</p>`;
+    return `<p class="gz-note">Erste Reihe${l.round ? '' : ws ? ' (Rückreihe)' : ' (Hinreihe)'}: ${t.join(', dann ')}.</p>${this.warn(l, pl) ? `<p class="fm-warn">${this.warn(l, pl)}</p>` : ''}`;
   },
 };

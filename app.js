@@ -752,7 +752,7 @@ function layoutThumb(cv, pr, { labels = false, maxCell = 10, sel = -1 } = {}) {
       if (labels && shp.on) { if (x + c < shp.lo(i) || x + c >= shp.hi(i)) continue; if (pr.form.edgeSym !== '' && (x + c < shp.lo(i) + shp.edge || x + c >= shp.hi(i) - shp.edge)) f = '#b9aa9b'; }
       ctx.fillStyle = f; ctx.fillRect(ox + (x + c) * cs, oy + (rows - 1 - i) * cs, Math.ceil(cs), Math.ceil(cs));
     }
-    geo.segs.push({ idx: s.it.kind === 'pat' && !s.ext ? s.idx : -1, x0: ox + x * cs, x1: ox + (x + s.w) * cs });
+    geo.segs.push({ idx: s.it.kind === 'pat' && !s.ext ? s.idx : -1, at: s.ext ? -1 : s.idx, x0: ox + x * cs, x1: ox + (x + s.w) * cs });
     if (labels) {
       ctx.strokeStyle = '#2d2620'; ctx.lineWidth = 1; ctx.strokeRect(ox + x * cs + .5, oy + .5, s.w * cs - 1, rows * cs - 1);
       // Start-Markierung: hier beginnt Musterreihe 1 (bei verschobenen Mustern)
@@ -832,7 +832,7 @@ class ViewBase {
       cv.setPointerCapture(e.pointerId);
       const q = pos(e); pts.set(e.pointerId, q);
       if (pts.size === 1) {
-        g = { type: 'one', sx: q.x, sy: q.y, ox: this.v.ox, oy: this.v.oy, t0: Date.now(), moved: false, paint: false, mv: this.isEdit ? null : Basis.grab() };
+        g = { type: 'one', sx: q.x, sy: q.y, ox: this.v.ox, oy: this.v.oy, t0: Date.now(), moved: false, paint: false, mv: this.isEdit ? null : Basis.grab(this, q.x, q.y) };
         if (this.isEdit && editMode !== 'pan') { g.paint = true; Editor.strokeStart(); Editor.paintLine(this, q.x, q.y); }
       } else if (pts.size === 2) {
         if (g && g.paint) Editor.strokeCancel();
@@ -1612,23 +1612,22 @@ const Proj = {
   drawPreview() {
     const pr = cur, cv = $('#proj-body .lay-prev canvas'), ctl = $('#off-ctl');
     if (!cv) return;
-    if (!(pr.layout[this.sel] && pr.layout[this.sel].kind === 'pat')) this.sel = -1;
+    if (!Schieben.ok(pr, this.sel)) this.sel = -1;
     const geo = layoutThumb(cv, pr, { labels: true, maxCell: 16, sel: this.sel });
     Schieben.bind(cv, geo);
     const pick = e => {
       if (Schieben.just()) return;
       const r = cv.getBoundingClientRect(), x = e.clientX - r.left;
       const sg = geo.segs.find(s => x >= s.x0 && x < s.x1);
-      if (sg && sg.idx >= 0) { this.sel = sg.idx; this.drawPreview(); }
+      if (sg && sg.at >= 0) { this.sel = sg.at; this.drawPreview(); }
     };
     cv.onclick = pick; cv.ondblclick = pick;
     if (this.sel < 0) { ctl.innerHTML = '<p class="hint">Tipp: Muster in der Übersicht anfassen und nach links oder rechts ziehen. Anklicken und ▲ ▼: es beginnt in einer anderen Reihe.</p>' + Schieben.undoHtml(pr); Schieben.bindUndo(ctl); return; }
     const it = pr.layout[this.sel], p = patById(pr, it.pid);
-    ctl.innerHTML = `<div class="off-box"><span><b>${esc(p.name)}</b> ${offText(it) || 'startet in Reihe ' + rowNo(cur, 0)}</span>
+    ctl.innerHTML = `<div class="off-box"><span><b>${esc(p ? p.name : plainName(it))}</b> ${p ? offText(it) || 'startet in Reihe ' + rowNo(cur, 0) : ''}</span>
       <button class="btn" data-h="-1" title="Nach links schieben">◀</button><button class="btn" data-h="1" title="Nach rechts schieben">▶</button>
-      <button class="btn" data-o="1" title="Später beginnen (hoch)">▲</button>
-      <button class="btn" data-o="-1" title="Früher beginnen (runter)">▼</button>
-      ${it.off && !(pr.cont && (pr.cont.base || pr.cont.join)) ? '<button class="btn ghost" data-o="0">Zurück auf 1</button>' : ''}
+      ${p ? '<button class="btn" data-o="1" title="Später beginnen (hoch)">▲</button><button class="btn" data-o="-1" title="Früher beginnen (runter)">▼</button>' : ''}
+      ${p && it.off && !(pr.cont && (pr.cont.base || pr.cont.join)) ? '<button class="btn ghost" data-o="0">Zurück auf 1</button>' : ''}
       ${Schieben.undoHtml(pr)}<button class="btn ghost icon" data-o="x" title="Fertig">✕</button></div>`;
     Schieben.bindUndo(ctl); ctl.querySelectorAll('[data-h]').forEach(b => b.onclick = () => Schieben.step(+b.dataset.h));
     ctl.querySelectorAll('[data-o]').forEach(b => b.onclick = () => {
@@ -1648,7 +1647,7 @@ const Proj = {
     if (sub && p) sub.textContent = `${p.w} M · wiederholt alle ${p.rep.to - p.rep.from + 1} Reihen${offText(it) ? ' · ' + offText(it) : ''}`;
   },
   layoutAct(i, a) {
-    const pr = cur, L = pr.layout; Join.pin(pr);
+    const pr = cur, L = pr.layout;
     if (a === 'edit') { plainDialog(L[i], it => { L[i] = it; pr.vk = null; saveNow(); this.render(); }); return; }
     if (a === 'left' && i > 0) [L[i - 1], L[i]] = [L[i], L[i - 1]];
     if (a === 'right' && i < L.length - 1) [L[i + 1], L[i]] = [L[i], L[i + 1]];

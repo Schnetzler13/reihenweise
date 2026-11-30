@@ -73,7 +73,7 @@ const Basis = {
   },
   pieces(l, lay) {
     const out = [], seen = new Set([l]);
-    const walk = (y, ly, dx, dy, n) => { for (const b of this.under(y, ly)) { if (seen.has(b.X)) continue; seen.add(b.X); const q = { ...b, dx: dx + b.dx, dy: dy + b.dy }; out.push(q); if (n < 30) walk(b.X, b.lay, q.dx, q.dy, n + 1); } };
+    const walk = (y, ly, dx, dy, n) => { for (const b of this.under(y, ly)) { if (seen.has(b.X)) continue; seen.add(b.X); const q = { ...b, dx: dx + b.dx, dy: dy + b.dy, top: n === 0 }; out.push(q); if (n < 30) walk(b.X, b.lay, q.dx, q.dy, n + 1); } };
     walk(l, lay, 0, 0, 0);
     // andere Teile auf derselben Lektion (z. B. die zweite Schulter)
     const me = l.cont && !l.cont.join && out[0];
@@ -112,7 +112,8 @@ const Basis = {
       pill(ctx, cx - w / 2, cy - 10, { w, h: 20 }, 'rgba(255,255,255,.92)'); ctx.fillStyle = '#6b5f54'; ctx.fillText(t, cx, cy + 1);
     }
     if (l.cont.join) Join.mark(V, ctx, lay);
-    if (this.moving) { const y0 = V.rowY(Math.min(d1, Math.max(hi, 0))), y1 = V.rowY(d0) + cs, x0 = V.colX(lay.lo(0)), x1 = V.colX(lay.hi(0)); ctx.strokeStyle = '#2d6a8a'; ctx.lineWidth = 3; ctx.setLineDash([9, 6]); ctx.strokeRect(x0 - 1.5, Math.max(y0, V.M.t + 2), x1 - x0 + 3, y1 - Math.max(y0, V.M.t + 2)); ctx.setLineDash([]); ctx.lineWidth = 1; }
+    if (this.moving && l.cont.join) Join.frame(V, ctx, lay);
+    else if (this.moving) { const y0 = V.rowY(Math.min(d1, Math.max(hi, 0))), y1 = V.rowY(d0) + cs, x0 = V.colX(lay.lo(0)), x1 = V.colX(lay.hi(0)); ctx.strokeStyle = '#2d6a8a'; ctx.lineWidth = 3; ctx.setLineDash([9, 6]); ctx.strokeRect(x0 - 1.5, Math.max(y0, V.M.t + 2), x1 - x0 + 3, y1 - Math.max(y0, V.M.t + 2)); ctx.setLineDash([]); ctx.lineWidth = 1; }
   },
   cells(V, ctx, b, a, z, g0, g1, mine) {
     const lay = b.lay, X = b.X, cs = V.v.cs, view = cur.view, spans = [], ink = '#2d2620';
@@ -156,7 +157,7 @@ const Basis = {
 
   /* ---------- Verschieben und fixieren ---------- */
   moving: false,
-  can(l) { return !!l && !!l.cont && !l.cont.join && l.layout.length > 0 && this.under(l, knitLayout(l, 4)).length > 0; },
+  can(l) { return !!l && !!l.cont && l.layout.length > 0 && this.under(l, knitLayout(l, 4)).length > 0; },
   // true: nur die Form wandert über das Muster, das Muster passt weiter zur Lektion darunter
   slide: l => !!(l.form && l.form.on && !l.cont.own && !(l.place && l.place.all)),
   move(dx, dy) {
@@ -187,12 +188,13 @@ const Basis = {
   fix() {
     const l = cur, lay = knitLayout(l, 4), u = this.under(l, lay)[0], pl = l.place = l.place || {};
     pl.fix = !pl.fix;
-    if (pl.fix && u) { pl.gx = this.gx(l, lay, u.lay, u.end); if (l.form && l.form.on && !l.cont.own && !lay.shape.err) { l.form.at = lay.shape.lo(0) - lay.shape.eL; pl.win = true; } }
+    if (pl.fix && u && !l.cont.join) { pl.gx = this.gx(l, lay, u.lay, u.end); if (l.form && l.form.on && !l.cont.own && !lay.shape.err) { l.form.at = lay.shape.lo(0) - lay.shape.eL; pl.win = true; } }
     this.moving = false; this.show(); saveNow(); Lek.strip(); this.bar(); Knit.update(); toast(pl.fix ? 'Fixiert' : 'Gelöst');
   },
   bar() {
     const el = $('#mv-knit'), l = cur; if (!el) return;
     if (screenNow !== 'knit' || !this.moving || !this.can(l)) { this.moving = false; el.hidden = true; return; }
+    if (l.cont.join) { Join.bar(el, l); return; }
     const pl = l.place || {}, lay = knitLayout(l, 4), u = this.under(l, lay)[0], gx = this.gx(l, lay, u.lay, u.end), a = this.span(u.lay, u.end + 1), b = this.span(lay, 0).map(x => x + gx);
     el.hidden = false;
     el.innerHTML = `<span><b>Verschieben</b> Masche ${b[0] - a[0] + 1} bis ${b[1] - a[0]} von ${a[1] - a[0]}${pl.y ? ` · ${Math.abs(pl.y)} R ${pl.y > 0 ? 'höher' : 'tiefer'}` : ''}</span>
@@ -208,8 +210,8 @@ const Basis = {
   },
   // liegt die Lektion nach dem Schieben nicht mehr im Bild: neu einpassen
   show() { const V = knitView, lay = knitLayout(cur, Math.max(0, cur.abs) + 4), d = Math.max(0, cur.abs), a = V.colX(lay.lo(d)), z = V.colX(lay.hi(d)), y = V.rowY(cur.abs); if (z < V.M.l + 40 || a > V.W - V.M.r - 40 || y < V.M.t || y > V.H - V.M.b) V.fit(); },
-  grab() { return this.moving && cur && cur.cont ? { x: 0, y: 0 } : null; },
-  drag(m, dx, dy) { const x = dx - m.x, y = dy - m.y; if (!x && !y) return; m.x = dx; m.y = dy; this.move(x, y); },
+  grab(V, x, y) { if (!this.moving || !cur || !cur.cont) return null; if (!cur.cont.join) return { x: 0, y: 0 }; const k = Join.hit(V, x, y); if (k < 0) return null; Join.sel = k; this.bar(); V.draw(); return { x: 0, y: 0, k }; },
+  drag(m, dx, dy) { const x = dx - m.x, y = dy - m.y; if (!x && !y) return; m.x = dx; m.y = dy; if (m.k === undefined) this.move(x, y); else if (x) Join.shift(m.k, x); },
   strip(l) {
     if (!l.cont) return '';
     const on = this.can(l), fix = l.place && l.place.fix;
@@ -218,7 +220,7 @@ const Basis = {
   bindStrip(el) {
     el.querySelectorAll('[data-bz]').forEach(b => b.onclick = () => {
       if (b.dataset.bz === 'fix') { this.fix(); return; }
-      this.moving = !this.moving; if (!this.moving) this.show(); else { Knit.toggleEdit(false); Knit.sel = -1; Knit.selUI(); toast('Mit Finger oder Maus ziehen, oder die Pfeile nehmen', 2500); }
+      this.moving = !this.moving; if (!this.moving) this.show(); else { Knit.toggleEdit(false); Knit.sel = -1; Knit.selUI(); toast(cur.cont.join ? 'Das blasse Teil anfassen und ziehen, oder die Pfeile nehmen' : 'Mit Finger oder Maus ziehen, oder die Pfeile nehmen', 2500); }
       this.bar(); Lek.strip(); knitView.draw();
     });
   },
@@ -258,7 +260,7 @@ const Basis = {
     }
     // Platz auf der Lektion darunter
     if (u) l.place = { ...(l.place || {}), gx: baseW[0] + baseW[1] - gx - W };
-    if (l.cont && l.cont.join) { Join.pin(l); const J = l.cont.join; l.cont.join = { ...J, sig: '', lay: '', ...(J.pos ? { pos: J.pos.map(([a, w]) => [W - a - w, w]) } : {}) }; }
+    if (l.cont && l.cont.join) l.cont.join = { ...l.cont.join, sig: '', lay: '', rev: !l.cont.join.rev, blocks: l.cont.join.blocks.map(b => b.sh ? { ...b, sh: -b.sh } : b) };
     l.mir = !l.mir; if (!l.mir) delete l.mir;
     l.vk = null; invalidateMasks(l);
   },

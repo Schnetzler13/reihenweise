@@ -78,7 +78,8 @@
   function drag(layout, k, x, fill, width, newId) {
     const d = x < 0 ? -1 : 1; let r = { layout, k }, rest = Math.abs(x);
     for (;;) {
-      const n = r.layout[r.k + d]; if (!n || rest < (fill(n) ? .6 : width(n) * .6)) return r;
+      // breite Nachbarn: schon nach ein paar Maschen tauschen, sonst wirkt das Muster wie festgeklebt
+      const n = r.layout[r.k + d]; if (!n || rest < (fill(n) ? .6 : Math.min(4, width(n) * .6))) return r;
       const q = slide(r.layout, r.k, d, fill, width, newId); rest -= q.n; r = q;
     }
   }
