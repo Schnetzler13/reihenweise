@@ -33,4 +33,16 @@ eq(T.tile(3, 7, 2), [1, 2, 0, 1, 2, 0, 1], 'tile'); eq(T.tile(12, 12, 1).length,
 const e = { s: { '4,0': 'k2tog', '5,-1': 'k' }, y: { '1,9': 1 } };
 eq(T.edits(T.edits(e, 9), 9), e, 'Änderungen');
 for (const [a, b] of [['Rechte Schulter', 'Linke Schulter'], ['rechtes Vorderteil', 'linkes Vorderteil'], ['Vorderteil links', 'Vorderteil rechts'], ['Ärmel', 'Ärmel (gespiegelt)'], ['Linker Ärmel', 'Rechter Ärmel'], ['Rechteck', 'Rechteck (gespiegelt)']]) eq(T.flipName(a), b, 'Name');
+// Muster schieben: gleiche Maschenzahl, Reihenfolge der Füllmaschen, hin und zurück
+for (let t = 0; t < 3000; t++) {
+  let c = 0; const width = it => it.kind === 'plain' ? it.n : it.w, fill = it => it.kind === 'plain' ? it.s : it.f || '';
+  const L = Array.from({ length: 1 + rnd(8) }, (_, i) => rnd(2) ? { kind: 'plain', n: 1 + rnd(4), s: 'kp'[rnd(2)], id: 'p' + i } : { kind: 'pat', w: 1 + rnd(9), id: 'm' + i, f: rnd(4) ? '' : 'p' });
+  const k = L.findIndex(it => it.kind === 'pat' && !it.f); if (k < 0) continue;
+  const it = L[k], sum = a => a.reduce((s, x) => s + width(x), 0), keep = JSON.stringify(L);
+  const r = T.drag(L, k, (Math.random() - .5) * 60, fill, width, () => 'n' + c++);
+  eq(sum(r.layout), sum(L), 'Maschenzahl'); eq(r.layout[r.k] === it, true, 'gleiches Muster'); eq(JSON.stringify(L), keep, 'Vorlage unberührt');
+  eq(r.layout.every(x => width(x) > 0), true, 'keine leeren Stücke'); eq(new Set(r.layout.map(x => x.id)).size, r.layout.length, 'eindeutig');
+  const row = a => a.filter(x => x !== it).map(x => fill(x) ? fill(x).repeat(width(x)) : '[' + x.id + ']').join('');
+  eq(row(r.layout), row(L), 'alles andere bleibt in Reihenfolge');
+}
 console.log(n + ' OK');

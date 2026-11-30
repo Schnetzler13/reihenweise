@@ -61,6 +61,27 @@
   };
   const key = p => JSON.stringify([p.name, p.w, p.h, p.sym, p.col, p.cab, p.ins, p.rep, p.palette]);
   const hash = s => { let a = 5381, b = 52711; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = (a * 33 ^ c) | 0; b = (b * 31 + c) | 0; } return (a >>> 0).toString(36) + (b >>> 0).toString(36) + s.length; };
-  const api = { hash, sym, cable, mirror, crop, tile, edits, flipName, key };
+  /* Element k der Anordnung um einen Schritt nach links (d = -1) oder rechts (1) schieben.
+     Neben Füllmaschen (fill = 'k' / 'p') wandert es um eine Masche, sonst tauscht es mit dem Nachbarn.
+     Die Maschenzahl bleibt gleich. Ergebnis { layout, k, n: gewanderte Maschen } oder null am Rand. */
+  function slide(layout, k, d, fill, width, newId) {
+    const L = [...layout], it = L[k], n = L[k + d]; if (!n) return null;
+    const f = fill(n);
+    if (!f) { const w = width(n); L[k + d] = it; L[k] = n; return { layout: L, k: k + d, n: w }; }
+    const o = L[k - d], plain = (id, w) => ({ kind: 'plain', n: w, s: f, id }), w = width(n) - 1;
+    const near = w ? [plain(n.id, w)] : [], same = o && fill(o) === f, far = plain(same ? o.id : newId(), same ? width(o) + 1 : 1);
+    const a = Math.min(k, k + d, same ? k - d : k), z = Math.max(k, k + d, same ? k - d : k), mid = d > 0 ? [far, it, ...near] : [...near, it, far];
+    L.splice(a, z - a + 1, ...mid);
+    return { layout: L, k: L.indexOf(it), n: 1 };
+  }
+  // um x Maschen ziehen (x < 0 nach links), so viele Schritte wie hineinpassen
+  function drag(layout, k, x, fill, width, newId) {
+    const d = x < 0 ? -1 : 1; let r = { layout, k }, rest = Math.abs(x);
+    for (;;) {
+      const n = r.layout[r.k + d]; if (!n || rest < (fill(n) ? .6 : width(n) * .6)) return r;
+      const q = slide(r.layout, r.k, d, fill, width, newId); rest -= q.n; r = q;
+    }
+  }
+  const api = { slide, drag, hash, sym, cable, mirror, crop, tile, edits, flipName, key };
   if (typeof module !== 'undefined') module.exports = api; else root.TeileCore = api;
 })(typeof self !== 'undefined' ? self : this);

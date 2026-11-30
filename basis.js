@@ -84,6 +84,8 @@ const Basis = {
     }
     return out;
   },
+  itemW: (l, it) => it.kind === 'plain' ? it.n : (patById(l, it.pid) || { w: 0 }).w,
+  width(l) { return l.layout.reduce((a, it) => a + this.itemW(l, it), 0); },
   fresh(l) { for (const p of this.all(l)) invalidateMasks(p); },
 
   /* ---------- Blass zeichnen ---------- */
@@ -256,7 +258,7 @@ const Basis = {
     }
     // Platz auf der Lektion darunter
     if (u) l.place = { ...(l.place || {}), gx: baseW[0] + baseW[1] - gx - W };
-    if (l.cont && l.cont.join) l.cont.join = { ...l.cont.join, sig: '', lay: '' };
+    if (l.cont && l.cont.join) { Join.pin(l); const J = l.cont.join; l.cont.join = { ...J, sig: '', lay: '', ...(J.pos ? { pos: J.pos.map(([a, w]) => [W - a - w, w]) } : {}) }; }
     l.mir = !l.mir; if (!l.mir) delete l.mir;
     l.vk = null; invalidateMasks(l);
   },

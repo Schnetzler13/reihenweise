@@ -78,7 +78,7 @@ const Join = {
     if (f && f.on) { if (!(+f.start) || f.start === J.w) Object.assign(f, { start: pl.w, at: 0 }); }
     else if (J.w == null && edge[0] && edge[1] && edge[0].edgeSym === edge[1].edgeSym && +edge[0].edge === +edge[1].edge) l.form = { on: true, start: pl.w, at: 0, edge: edge[0].edge, edgeSym: edge[0].edgeSym, lean: edge[0].lean || '', grow: null, steps: [] };
     delete l.mir;
-    Object.assign(J, { sig: pl.sig, lay: this.layKey(l), w: pl.w });
+    delete J.pos; Object.assign(J, { sig: pl.sig, lay: this.layKey(l), w: pl.w }); this.pin(l);
     this.values(l, pl); invalidateMasks(l); l.vk = null;
     return true;
   },
@@ -184,7 +184,11 @@ const Join = {
 
   /* ---------- Strick-Ansicht ---------- */
   // erste Spalte eines Blocks in der Anordnung (auch wenn sie umsortiert wurde)
-  at(l, lay, k) { let w = 0; for (const it of l.layout) { if (String(it.id).startsWith(`j${k}_`)) return lay.shape.eL + w; w += it.kind === 'plain' ? it.n : (patById(l, it.pid) || { w: 0 }).w; } return -1; },
+  // Wo die Teile darunter liegen, steht fest, auch wenn Muster verschoben werden (pos = erste Spalte und Breite je Block)
+  pin(l) { const J = l.cont && l.cont.join; if (!J || J.pos || !J.blocks.length || Basis.width(l) !== J.w) return; const p = J.blocks.map((b, k) => { const a = this.at(l, { shape: { eL: 0 } }, k); return [a, this.wide(l, k)]; }); if (p.every(x => x[0] >= 0)) J.pos = p; },
+  pos(l, k) { const J = l.cont.join; return J.pos && J.pos.length === J.blocks.length && Basis.width(l) === J.w ? J.pos[k] : null; },
+  wide(l, k) { const p = this.pos(l, k); return p ? p[1] : l.layout.filter(it => String(it.id).startsWith(`j${k}_`)).reduce((s, it) => s + Basis.itemW(l, it), 0); },
+  at(l, lay, k) { const p = this.pos(l, k); if (p) return lay.shape.eL + p[0]; let w = 0; for (const it of l.layout) { if (String(it.id).startsWith(`j${k}_`)) return lay.shape.eL + w; w += it.kind === 'plain' ? it.n : (patById(l, it.pid) || { w: 0 }).w; } return -1; },
   fakes: new Map(),
   // Teil, das nicht in der App liegt: aus Muster und Reihenzahl nachgebaut
   fake(l, b, r) {
@@ -210,7 +214,7 @@ const Join = {
     l.cont.join.blocks.forEach((b, k) => {
       if (b.t !== 'new') return;
       const a = this.at(l, lay, k); if (a < 0) return;
-      const w = l.layout.filter(it => String(it.id).startsWith(`j${k}_`)).reduce((s, it) => s + (it.kind === 'plain' ? it.n : (patById(l, it.pid) || { w: 0 }).w), 0);
+      const w = this.wide(l, k);
       const x0 = V.colX(Basis.gcAt(lay, a)), x1 = V.colX(Basis.gcAt(lay, a + w - 1) + 1), t = `${w} neue M`;
       ctx.fillStyle = '#185FA5'; ctx.fillRect(x0, y + 1, x1 - x0, 4);
       ctx.font = `bold 11px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; const tw = ctx.measureText(t).width + 10;

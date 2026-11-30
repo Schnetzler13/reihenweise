@@ -1614,19 +1614,23 @@ const Proj = {
     if (!cv) return;
     if (!(pr.layout[this.sel] && pr.layout[this.sel].kind === 'pat')) this.sel = -1;
     const geo = layoutThumb(cv, pr, { labels: true, maxCell: 16, sel: this.sel });
+    Schieben.bind(cv, geo);
     const pick = e => {
+      if (Schieben.just()) return;
       const r = cv.getBoundingClientRect(), x = e.clientX - r.left;
       const sg = geo.segs.find(s => x >= s.x0 && x < s.x1);
       if (sg && sg.idx >= 0) { this.sel = sg.idx; this.drawPreview(); }
     };
     cv.onclick = pick; cv.ondblclick = pick;
-    if (this.sel < 0) { ctl.innerHTML = '<p class="hint">Tipp: Muster in der Übersicht anklicken (oder doppelklicken), dann mit ▲ ▼ verschieben – so beginnt es in einer anderen Reihe.</p>'; return; }
+    if (this.sel < 0) { ctl.innerHTML = '<p class="hint">Tipp: Muster in der Übersicht anfassen und nach links oder rechts ziehen. Anklicken und ▲ ▼: es beginnt in einer anderen Reihe.</p>' + Schieben.undoHtml(pr); Schieben.bindUndo(ctl); return; }
     const it = pr.layout[this.sel], p = patById(pr, it.pid);
     ctl.innerHTML = `<div class="off-box"><span><b>${esc(p.name)}</b> ${offText(it) || 'startet in Reihe ' + rowNo(cur, 0)}</span>
+      <button class="btn" data-h="-1" title="Nach links schieben">◀</button><button class="btn" data-h="1" title="Nach rechts schieben">▶</button>
       <button class="btn" data-o="1" title="Später beginnen (hoch)">▲</button>
       <button class="btn" data-o="-1" title="Früher beginnen (runter)">▼</button>
       ${it.off && !(pr.cont && (pr.cont.base || pr.cont.join)) ? '<button class="btn ghost" data-o="0">Zurück auf 1</button>' : ''}
-      <button class="btn ghost icon" data-o="x" title="Fertig">✕</button></div>`;
+      ${Schieben.undoHtml(pr)}<button class="btn ghost icon" data-o="x" title="Fertig">✕</button></div>`;
+    Schieben.bindUndo(ctl); ctl.querySelectorAll('[data-h]').forEach(b => b.onclick = () => Schieben.step(+b.dataset.h));
     ctl.querySelectorAll('[data-o]').forEach(b => b.onclick = () => {
       const o = b.dataset.o;
       if (o === 'x') { this.sel = -1; this.drawPreview(); return; }
@@ -1644,7 +1648,7 @@ const Proj = {
     if (sub && p) sub.textContent = `${p.w} M · wiederholt alle ${p.rep.to - p.rep.from + 1} Reihen${offText(it) ? ' · ' + offText(it) : ''}`;
   },
   layoutAct(i, a) {
-    const pr = cur, L = pr.layout;
+    const pr = cur, L = pr.layout; Join.pin(pr);
     if (a === 'edit') { plainDialog(L[i], it => { L[i] = it; pr.vk = null; saveNow(); this.render(); }); return; }
     if (a === 'left' && i > 0) [L[i - 1], L[i]] = [L[i], L[i - 1]];
     if (a === 'right' && i < L.length - 1) [L[i + 1], L[i]] = [L[i], L[i + 1]];
@@ -1713,6 +1717,7 @@ document.addEventListener('keydown', e => {
   if (mod && (k === 'z' || k === 'y') && !(e.target.matches && e.target.matches('input, textarea'))) {
     const redo = k === 'y' || e.shiftKey;
     if (screenNow === 'edit' && !document.querySelector('.sheet-bg')) { e.preventDefault(); redo ? Editor.doRedo() : Editor.doUndo(); return; }
+    if (screenNow === 'proj' && !redo && Schieben.can(cur) && !document.querySelector('.sheet-bg')) { e.preventDefault(); Schieben.undo(); return; }
     if (screenNow === 'knit' && Knit.editing) { e.preventDefault(); redo ? Knit.editRedo() : Knit.editUndo(); return; }
   }
   if (document.querySelector('.sheet-bg') || (e.target.matches && e.target.matches('input, textarea, select'))) return;
@@ -1727,6 +1732,7 @@ document.addEventListener('keydown', e => {
   if (screenNow !== 'proj' || Proj.sel < 0) return;
   if (e.key === 'ArrowUp') { e.preventDefault(); Proj.shift(1); }
   else if (e.key === 'ArrowDown') { e.preventDefault(); Proj.shift(-1); }
+  else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); Schieben.step(e.key === 'ArrowLeft' ? -1 : 1); }
   else if (e.key === 'Escape') { Proj.sel = -1; Proj.drawPreview(); }
 });
 $('#btn-ptoknit').onclick = () => { if (Lek.isLesson(cur)) { Lek.start(cur); return; } if (Lek.starts(cur)) { Lek.startRoot(cur); return; } if (!cur.layout.length) { toast('Leg zuerst ein Muster an'); return; } show('knit'); };
