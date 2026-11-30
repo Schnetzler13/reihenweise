@@ -1,5 +1,5 @@
 // Netzwerk zuerst (immer neueste Version), offline aus dem Cache.
-const CACHE = 'reihenweise-v16';
+const CACHE = 'reihenweise-v17';
 const ASSETS = ['./', 'index.html', 'style.css', 'app.js', 'garn-core.js', 'garn.js', 'lektion.js', 'manifest.webmanifest',
   'icon-180.png', 'icon-192.png', 'icon-512.png'];
 

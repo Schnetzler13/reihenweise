@@ -172,7 +172,7 @@ function newProject({ name, round = false, firstWS = false }) {
 }
 const patById = (pr, id) => pr.patterns.find(p => p.id === id);
 // unabhängige Kopie (spätere Änderungen am Original wirken sich nicht aus)
-const copyPattern = p => Object.assign(JSON.parse(JSON.stringify(p)), { id: uid(), ve: null });
+const copyPattern = p => { const c = Object.assign(JSON.parse(JSON.stringify(p)), { id: uid(), ve: null }); delete c.folder; delete c.src; return c; };
 const patUses = (pr, id) => pr.layout.filter(it => it.kind === 'pat' && it.pid === id).length;
 function fixPattern(p) {
   if (!p.ins) p.ins = {};
@@ -1097,7 +1097,7 @@ function show(name) {
   screenNow = name;
   for (const s of ['list', 'lib', 'garn', 'proj', 'edit', 'knit', 'les']) $('#scr-' + s).hidden = s !== name;
   if (name === 'garn') { saveNow(); cur = null; curPat = null; libEdit = false; Garn.render(); }
-  if (name === 'lib') { libEdit = true; cur = null; Lib.render(); }
+  if (name === 'lib') { saveNow(); libEdit = true; cur = null; curPat = null; Lib.render(); }
   if (name === 'proj') libEdit = false;
   $('#info').hidden = true;
   if (name === 'knit') Knit.enter(); else if (name === 'les') { Lek.renderLes(); Wake.on(); } else Wake.off();
@@ -1111,28 +1111,51 @@ document.querySelectorAll('[data-act=proj]').forEach(b => b.onclick = () => { sa
 
 /* ---------- Meine Muster (Bibliothek) ---------- */
 const Lib = {
+  folder: null,   // geöffneter Ordner (null = Übersicht)
+  SYNC: 'rw-folders',
+  // Der Ordner steht als Name am Muster (p.folder); nur leere Ordner brauchen die eigene Liste
+  empties() { try { const a = JSON.parse(localStorage.getItem(this.SYNC) || '[]'); return Array.isArray(a) ? a.filter(x => typeof x === 'string' && x) : []; } catch (e) { return []; } },
+  setEmpties(a) { localStorage.setItem(this.SYNC, JSON.stringify([...new Set(a)])); },
+  folders() { return [...new Set([...this.empties(), ...library.map(p => p.folder).filter(Boolean)])].sort((a, b) => a.localeCompare(b, 'de', { numeric: true })); },
+  inFolder: f => library.filter(p => (p.folder || '') === (f || '')).sort((a, b) => a.name.localeCompare(b.name, 'de', { numeric: true })),
   render() {
-    const el = $('#lib-body');
-    library.sort((a, b) => a.name.localeCompare(b.name, 'de', { numeric: true }));
-    if (!library.length) {
-      el.innerHTML = '<div class="empty">Noch keine Muster gespeichert.<br>Zeichne hier z. B. A.1, A.2, A.3 – im Projekt holst du sie dann mit „+ Aus Meine Muster“.</div>';
-      return;
-    }
-    el.innerHTML = library.map(p => `
-      <div class="card" data-id="${p.id}"><canvas width="152" height="152"></canvas>
+    const el = $('#lib-body'), f = this.folder, fs = this.folders(), list = this.inFolder(f);
+    $('#lib-title').textContent = f || 'Meine Muster';
+    $('#lib-home').textContent = f ? '‹ Meine Muster' : '‹ Projekte';
+    $('#btn-libnew').textContent = f ? '+ Neues Muster' : '+ Neuer Ordner';
+    const cards = list.map(p => `
+      <div class="card" data-id="${esc(p.id)}"><canvas width="152" height="152"></canvas>
         <div class="meta"><b>${esc(p.name)}</b><small>${p.w} Maschen × ${p.h} Reihen</small></div>
         <div class="acts"><button class="btn primary" data-a="edit">Bearbeiten</button><button class="btn ghost" data-a="more">⋯</button></div>
       </div>`).join('');
-    el.querySelectorAll('.card').forEach(card => {
+    if (f) el.innerHTML = cards || '<div class="empty">Dieser Ordner ist noch leer.</div>';
+    else {
+      const can = projects.some(pr => this.patternsOf(pr).length);
+      el.innerHTML = fs.map((n, k) => `
+        <div class="card" data-f="${k}"><div class="fold-ic">📁</div>
+          <div class="meta"><b>${esc(n)}</b><small>${this.inFolder(n).length} Muster</small></div>
+          <div class="acts"><button class="btn primary" data-a="open">Öffnen</button><button class="btn ghost" data-a="more">⋯</button></div>
+        </div>`).join('') + cards
+        + (fs.length || list.length ? '' : '<div class="empty">Noch keine Muster gespeichert.</div>')
+        + (can ? '<div class="lib-take"><button class="btn" id="lib-take">Muster aus einem Projekt übernehmen</button></div>' : '');
+    }
+    el.querySelectorAll('[data-f]').forEach(card => {
+      const n = fs[+card.dataset.f];
+      card.querySelector('[data-a=open]').onclick = card.querySelector('.fold-ic').onclick = () => { this.folder = n; this.render(); };
+      card.querySelector('[data-a=more]').onclick = () => this.folderMenu(n);
+    });
+    el.querySelectorAll('[data-id]').forEach(card => {
       const p = library.find(x => x.id === card.dataset.id);
       patThumb(card.querySelector('canvas'), p);
       card.querySelector('[data-a=edit]').onclick = () => { curPat = p; libEdit = true; show('edit'); };
       card.querySelector('[data-a=more]').onclick = () => this.menu(p);
     });
+    const take = el.querySelector('#lib-take'); if (take) take.onclick = () => this.takePicker();
   },
   menu(p) {
     const s = sheet(`<h3>${esc(p.name)}</h3><div class="menu-list">
       <button class="btn" data-m="ren">Umbenennen</button>
+      <button class="btn" data-m="move">In einen Ordner verschieben</button>
       <button class="btn" data-m="dup">Duplizieren</button>
       <button class="btn danger" data-m="del">Löschen</button>
       <button class="btn ghost" data-close>Abbrechen</button></div>`);
@@ -1140,21 +1163,100 @@ const Lib = {
       s.close();
       const m = b.dataset.m;
       if (m === 'ren') { const n = await ask('Neuer Name', { input: p.name, ok: 'Speichern' }); if (n && n.trim()) { p.name = n.trim(); await DB.put(p, 'lib'); this.render(); } }
-      if (m === 'dup') { const c = copyPattern(p); c.name = p.name + ' (Kopie)'; library.push(c); await DB.put(c, 'lib'); this.render(); }
+      if (m === 'move') this.pickFolder('In welchen Ordner?', async f => { this.keep(p.folder); p.folder = f; await DB.put(p, 'lib'); this.render(); toast(f ? `In „${f}“ verschoben` : 'Liegt jetzt ohne Ordner'); }, { loose: true, not: p.folder || '' });
+      if (m === 'dup') { const c = copyPattern(p); c.name = p.name + ' (Kopie)'; c.folder = p.folder || ''; library.push(c); await DB.put(c, 'lib'); this.render(); }
       if (m === 'del' && await ask(`„${p.name}“ aus Meine Muster löschen?`, { text: 'Kopien in deinen Projekten bleiben erhalten.', ok: 'Löschen', danger: true })) {
-        await DB.del(p.id, 'lib'); library = library.filter(x => x.id !== p.id); this.render();
+        this.keep(p.folder); await DB.del(p.id, 'lib'); library = library.filter(x => x.id !== p.id); this.render();
       }
     });
   },
+  // Ordner bleibt bestehen, auch wenn sein letztes Muster geht
+  keep(f) { if (f) this.setEmpties([...this.empties(), f]); },
+  async newFolder(def = '') {
+    const n = ((await ask('Neuer Ordner', { text: 'Zum Beispiel der Name deines Pullis.', input: def, ok: 'Anlegen' })) || '').trim();
+    if (!n) return null;
+    if (this.folders().includes(n)) { toast('Diesen Ordner gibt es schon', 2500); return null; }
+    this.keep(n); return n;
+  },
+  folderMenu(n) {
+    const s = sheet(`<h3>${esc(n)}</h3><div class="menu-list">
+      <button class="btn" data-m="ren">Umbenennen</button>
+      <button class="btn danger" data-m="del">Ordner auflösen</button>
+      <button class="btn ghost" data-close>Abbrechen</button></div>`);
+    s.root.querySelectorAll('[data-m]').forEach(b => b.onclick = async () => {
+      s.close();
+      const m = b.dataset.m, list = this.inFolder(n);
+      let to = '';
+      if (m === 'ren') {
+        to = ((await ask('Neuer Name', { input: n, ok: 'Speichern' })) || '').trim();
+        if (!to || to === n) return;
+        if (this.folders().includes(to)) { toast('Diesen Ordner gibt es schon', 2500); return; }
+      } else if (!await ask(`Ordner „${n}“ auflösen?`, { text: list.length ? `Die ${list.length} Muster darin bleiben erhalten und liegen danach ohne Ordner.` : 'Der Ordner ist leer.', ok: 'Auflösen', danger: true })) return;
+      try {
+        for (const p of list) { p.folder = to; await DB.put(p, 'lib'); }
+        for (const pr of projects) if (pr.libFolder === n) { pr.libFolder = to; await DB.put(pr); }
+        this.setEmpties([...this.empties().filter(x => x !== n), ...(to ? [to] : [])]);
+      } catch (e) { toast('Speichern fehlgeschlagen: ' + e.message, 4000); }
+      this.render();
+    });
+  },
+  pickFolder(title, onPick, { loose = false, not = null, create = true, hint = '' } = {}) {
+    const fs = this.folders().filter(f => f !== not), lo = loose && not !== '';
+    const s = sheet(`<h3>${esc(title)}</h3>${hint ? `<p class="hint">${esc(hint)}</p>` : ''}<div class="menu-list">
+      ${fs.map((f, k) => `<button class="btn" data-k="${k}">📁 ${esc(f)} <small style="color:var(--mute)">· ${this.inFolder(f).length} Muster</small></button>`).join('')}
+      ${lo ? '<button class="btn" data-k="-1">Ohne Ordner</button>' : ''}
+      ${create ? '<button class="btn" data-k="new">+ Neuer Ordner</button>' : ''}
+      <button class="btn ghost" data-close>Abbrechen</button></div>`);
+    s.root.querySelectorAll('[data-k]').forEach(b => b.onclick = async () => {
+      s.close();
+      const k = b.dataset.k, f = k === 'new' ? await this.newFolder() : k === '-1' ? '' : fs[+k];
+      if (f !== null) onPick(f);
+    });
+  },
+
+  /* ---------- Muster aus einem Projekt als Kopie übernehmen ---------- */
+  patternsOf: pr => [pr, ...(pr.lessons || [])].flatMap(x => x.patterns),
+  takePicker() {
+    const list = projects.filter(pr => this.patternsOf(pr).length);
+    const s = sheet(`<h3>Aus welchem Projekt?</h3><p class="hint">Alle Muster werden in einen Ordner kopiert. Das Projekt bleibt, wie es ist.</p><div class="menu-list">
+      ${list.map((pr, k) => `<button class="btn" data-k="${k}">${esc(pr.name)} <small style="color:var(--mute)">· ${this.patternsOf(pr).length} Muster</small></button>`).join('')}
+      <button class="btn ghost" data-close>Abbrechen</button></div>`);
+    s.root.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { s.close(); this.take(list[+b.dataset.k]); });
+  },
+  sig: p => JSON.stringify([p.w, p.h, p.sym, p.col, p.cab, p.ins]),
+  async take(pr) {
+    let f = pr.libFolder && this.folders().includes(pr.libFolder) ? pr.libFolder : pr.name;
+    // gleichnamiger Ordner, der nicht zu diesem Projekt gehört: nicht ungefragt mischen
+    if (f !== pr.libFolder && this.folders().includes(f)
+      && !await ask(`Ordner „${f}“ gibt es schon`, { text: 'Die Muster dort dazulegen? Vorhandene Muster werden nicht überschrieben. Sonst Abbrechen und das Projekt oder den Ordner umbenennen.', ok: 'Dazulegen' })) return;
+    let add = 0, had = 0, diff = 0;
+    try {
+      for (const p of this.patternsOf(pr)) {
+        const there = library.filter(q => q.folder === f), g = this.sig(p);
+        const own = there.find(q => q.src === p.id || q.id === p.src), twin = p.src && there.find(q => q.src === p.src && this.sig(q) === g);
+        if (own || twin) { had++; if (own && this.sig(own) !== g) diff++; continue; }
+        const c = copyPattern(p); c.folder = f; c.src = p.src && !there.some(q => q.src === p.src) ? p.src : p.id;
+        await DB.put(c, 'lib'); library.push(c); add++;
+      }
+      if (pr.libFolder !== f) { pr.libFolder = f; await DB.put(pr); }
+    } catch (e) { toast('Nicht alles übernommen: ' + (e && e.message), 5000); this.refresh(); return; }
+    toast(add ? `${add} Muster in den Ordner „${f}“ kopiert${had ? `, ${had} waren schon da` : ''}` : `Alle Muster liegen schon im Ordner „${f}“`, 3500);
+    if (diff) setTimeout(() => toast(`${diff} Muster im Ordner ${diff === 1 ? 'sieht' : 'sehen'} anders aus als im Projekt und ${diff === 1 ? 'wurde' : 'wurden'} nicht überschrieben`, 5000), 3600);
+    this.refresh(f);
+  },
+  refresh(f) { if (screenNow === 'lib') { if (f) this.folder = f; this.render(); } },
 };
-$('#btn-lib').onclick = () => show('lib');
+$('#btn-lib').onclick = () => { Lib.folder = null; show('lib'); };
 $('#btn-garn').onclick = () => show('garn');
 $('#btn-garnnew').onclick = () => Garn.dialog(null);
 $('#btn-lesedit').onclick = () => { Proj.sel = -1; show('proj'); };
-$('#btn-libnew').onclick = () => patternDialog('Neues Muster', 'Anlegen & zeichnen', async o => {
-  const p = newPattern(o); library.push(p); await DB.put(p, 'lib');
-  curPat = p; libEdit = true; show('edit');
-}, { name: 'A.' + (library.length + 1), w: 12, h: 8 });
+$('#btn-libnew').onclick = async () => {
+  if (!Lib.folder) { const n = await Lib.newFolder(); if (n) { Lib.folder = n; Lib.render(); } return; }
+  patternDialog('Neues Muster', 'Anlegen & zeichnen', async o => {
+    const p = newPattern(o); p.folder = Lib.folder; library.push(p); await DB.put(p, 'lib');
+    curPat = p; libEdit = true; show('edit');
+  }, { name: 'A.' + (Lib.inFolder(Lib.folder).length + 1), w: 12, h: 8 });
+};
 
 /* ---------- Bildschirm an lassen ---------- */
 const Wake = {
@@ -1355,10 +1457,12 @@ const Proj = {
             <div class="acts"><button class="btn primary" data-m="edit">Bearbeiten</button><button class="btn ghost" data-m="more">⋯</button></div>
           </div>`).join('')}</div>
         <div class="row-btns"><button class="btn primary" id="pj-lib">+ Aus „Meine Muster“</button><button class="btn" id="pj-new">+ Neues Muster</button></div>
+        ${pr.patterns.length ? `<div class="row-btns"><button class="btn" id="pj-take">Alle Muster in „Meine Muster“ übernehmen</button></div>` : ''}
       </div>${les || swe ? '' : `<div class="sec"><h3>Lektionen</h3><p class="hint">Schreib deine Anleitung in eigenen Schritten dazu.</p><div class="row-btns"><button class="btn" id="lk-first">+ Lektion</button></div></div>`}`);
     const on = (id, fn) => { const x = body.querySelector(id); if (x) x.onclick = fn; };
     if (les) Lek.bindLesson(body, pr); else if (swe) Lek.bindRoot(body, pr);
     on('#lk-first', () => Lek.add(pr));
+    on('#pj-take', () => Lib.take(rootOf(pr)));
     this.drawPreview();
     body.querySelectorAll('.lay-item:not(.lk-item)').forEach(el => {
       const i = +el.dataset.i;
@@ -1433,17 +1537,23 @@ const Proj = {
     });
   },
   // Kopie aus „Meine Muster“ ins Projekt holen (ändert sich danach nicht mehr mit)
-  fromLibrary() {
+  fromLibrary(folder) {
     const pr = cur;
-    if (!library.length) { toast('„Meine Muster“ ist noch leer – Muster dort anlegen (Startseite → Meine Muster)', 3500); return; }
-    const s = sheet(`<h3>Aus „Meine Muster“</h3><p class="hint">Das Muster wird als Kopie ins Projekt übernommen und rechts angehängt. Spätere Änderungen in „Meine Muster“ verändern dieses Projekt nicht.</p>
-      <div class="cus-list">${library.map(p => `<div class="cus-row"><button class="cus-pick" data-id="${p.id}"><canvas width="88" height="88" style="width:44px;height:44px"></canvas><span><b>${esc(p.name)}</b><small>${p.w} M × ${p.h} Reihen</small></span></button></div>`).join('')}</div>
+    if (!library.length) { toast('„Meine Muster“ ist noch leer (Startseite → Meine Muster)', 3500); return; }
+    if (folder === undefined) {
+      if (Lib.folders().length) { Lib.pickFolder('Aus welchem Ordner?', f => this.fromLibrary(f), { loose: Lib.inFolder('').length > 0, create: false }); return; }
+      folder = '';
+    }
+    const list = Lib.inFolder(folder);
+    if (!list.length) { toast('In diesem Ordner ist noch kein Muster', 2500); return; }
+    const s = sheet(`<h3>${folder ? esc(folder) : 'Aus „Meine Muster“'}</h3><p class="hint">Das Muster wird als Kopie ins Projekt übernommen und rechts angehängt. Spätere Änderungen in „Meine Muster“ verändern dieses Projekt nicht.</p>
+      <div class="cus-list">${list.map(p => `<div class="cus-row"><button class="cus-pick" data-id="${p.id}"><canvas width="88" height="88" style="width:44px;height:44px"></canvas><span><b>${esc(p.name)}</b><small>${p.w} M × ${p.h} Reihen</small></span></button></div>`).join('')}</div>
       <div class="row-btns"><button class="btn" data-close>Fertig</button></div>`);
     s.root.querySelectorAll('[data-id]').forEach(b => {
       const p = library.find(x => x.id === b.dataset.id);
       patThumb(b.querySelector('canvas'), p);
       b.onclick = () => {
-        const c = copyPattern(p);
+        const c = copyPattern(p); c.src = p.id;
         pr.patterns.push(c); pr.layout.push({ kind: 'pat', pid: c.id }); pr.vk = null;
         saveNow(); this.render(); toast(`${p.name} übernommen und rechts angehängt`);
       };
@@ -1462,7 +1572,7 @@ const Proj = {
       const m = b.dataset.m;
       if (m === 'ren') { const n = await ask('Neuer Name', { input: p.name, ok: 'Speichern' }); if (n && n.trim()) { p.name = n.trim(); saveNow(); this.render(); } }
       if (m === 'dup') { const c = copyPattern(p); c.name = p.name + ' (Kopie)'; pr.patterns.push(c); saveNow(); this.render(); }
-      if (m === 'lib') { const c = copyPattern(p); library.push(c); await DB.put(c, 'lib'); toast(`„${p.name}“ in Meine Muster gespeichert`); }
+      if (m === 'lib') Lib.pickFolder('In welchen Ordner?', async f => { const c = copyPattern(p); c.folder = f; c.src = p.id; await DB.put(c, 'lib'); library.push(c); toast(`„${p.name}“ in Meine Muster gespeichert`); }, { loose: true });
       if (m === 'del' && await ask(`Muster „${p.name}“ löschen?`, { text: `Es wird auch aus der Anordnung entfernt (${patUses(pr, p.id)}×). Das kann nicht rückgängig gemacht werden.`, ok: 'Löschen', danger: true })) {
         pr.patterns = pr.patterns.filter(x => x.id !== p.id);
         pr.layout = pr.layout.filter(it => !(it.kind === 'pat' && it.pid === p.id));

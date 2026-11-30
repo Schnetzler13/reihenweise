@@ -280,3 +280,8 @@ button { font: inherit; color: inherit; }
 .knit-les { background: var(--card); border-bottom: 1px solid var(--line); flex: none; } .lk-strip { font: inherit; color: inherit; border: 0; background: none; width: 100%; text-align: left; padding: 8px 14px; cursor: pointer; }
 .lk-in { max-height: 30vh; overflow: auto; padding: 0 14px 10px; -webkit-overflow-scrolling: touch; } .lk-in .lk-nav { margin-top: 8px; } .lk-in .lk-nav .btn { padding: 8px; }
 @media (max-width: 620px) { .lk-item { flex-wrap: wrap; } .lk-btns { width: 100%; } .lk-btns .btn:not(.icon) { flex: 1; padding: 8px 4px; } #scr-list .bar h1 { font-size: 18px; } #scr-list .bar .btn { padding: 7px 8px; font-size: 14px; } }
+
+/* ---------- Ordner in „Meine Muster“ ---------- */
+.fold-ic { width: 76px; height: 76px; display: grid; place-items: center; font-size: 46px; cursor: pointer; flex: none; }
+.lib-take { grid-column: 1 / -1; padding: 6px 0; } .lib-take .btn { padding: 11px 16px; }
+#scr-lib .meta b, #lib-title { overflow-wrap: anywhere; }

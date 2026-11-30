@@ -90,7 +90,7 @@ const Lek = {
           <button class="btn ghost icon" data-a="down" title="Nach unten" ${i < n - 1 ? '' : 'disabled'}>▼</button>
           <button class="btn" data-a="edit">Bearbeiten</button><button class="btn primary" data-a="start">Starten</button>
           <button class="btn ghost icon" data-a="more" title="Mehr">⋯</button></span></div>`).join('') || '<p class="hint">Noch keine Lektion.</p>'}</div>
-        <div class="row-btns"><button class="btn" id="lk-add">+ Lektion</button></div></div>
+        <div class="row-btns"><button class="btn" id="lk-add">+ Lektion</button></div>${!pr.patterns.length && Lib.patternsOf(pr).length ? '<div class="row-btns"><button class="btn ghost" id="pj-take">Alle Muster in „Meine Muster“ übernehmen</button></div>' : ''}</div>
       <div class="sec"><h3>Garn</h3>
         <label class="gn-row"><span>Garn der Anleitung</span><select id="lk-ya">${Garn.options(a, 'nicht gewählt')}</select></label>
         <label class="gn-row"><span>Ich stricke mit</span><select id="lk-yb">${Garn.options(b, 'wie Anleitung')}</select></label>
@@ -190,5 +190,5 @@ const Lek = {
     this.bindNav(el, l, () => this.strip());
   },
   // Zurück-Knopf: aus einer Lektion in ihr Projekt, sonst zur Liste
-  home() { if (this.isLesson(cur) && !libEdit) { saveNow(); cur = rootOf(cur); Proj.sel = -1; show('proj'); } else show('list'); },
+  home() { if (screenNow === 'lib' && Lib.folder) { Lib.folder = null; Lib.render(); return; } if (this.isLesson(cur) && !libEdit) { saveNow(); cur = rootOf(cur); Proj.sel = -1; show('proj'); } else show('list'); },
 };
