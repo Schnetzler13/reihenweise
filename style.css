@@ -296,3 +296,7 @@ button { font: inherit; color: inherit; }
 .fm-chk { display: flex; gap: 8px; align-items: center; padding: 4px 0; } .fm-chk input { width: 20px; height: 20px; }
 .fm-strip { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; align-items: center; font-size: 14px; } .fm-strip .btn { padding: 7px 10px; font-size: 14px; }
 .bs-list { display: flex; flex-direction: column; gap: 6px; } .bs-row { display: flex; gap: 6px; align-items: stretch; } .bs-row .btn:first-child { flex: 1; text-align: left; } .bs-row b, .bs-row small { display: block; } .bs-row small { color: var(--mute); font-weight: 400; }
+/* Lektionen bauen aufeinander auf */
+.bz-up { display: block; color: #2d6a8a !important; } .bz-sel { display: block; font: inherit; font-size: 13px; margin-top: 4px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); max-width: 100%; }
+.bz-strip > span { flex: 1; min-width: 160px; } #mv-knit { flex-wrap: wrap; width: max-content; max-width: calc(100% - 16px); } #mv-knit .btn { padding: 6px 10px; } #mv-knit label { display: inline-flex; gap: 6px; align-items: center; font-size: 14px; }
+.jn-b { border: 1px solid var(--line); border-radius: 12px; padding: 6px 12px; margin-bottom: 8px; background: #fff; } .jn-b.new { border-color: #9db9dc; background: #f2f7fd; } .jn-h { display: flex; gap: 4px; align-items: center; } .jn-h span { flex: 1; }

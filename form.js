@@ -121,7 +121,7 @@ const FormUI = {
     s.root.querySelectorAll('[data-k]').forEach(b => b.onclick = () => {
       s.close();
       if (b.dataset.k === 'more') { pr.stop.extra = (+pr.stop.extra || 0) + step; saveNow(); Lek.strip(); Knit.next(); return; }
-      if (les) pr.done = true;
+      if (les) { pr.done = true; delete pr.fin; }
       saveNow(); Lek.strip(); toast(les ? 'Lektion fertig ✓' : 'Fertig ✓', 2500);
     });
   },
@@ -195,7 +195,7 @@ const FormUI = {
     });
     q('#fm-on').onchange = e => { const f = form(); f.on = e.target.checked; if (f.on && f.start == null) Object.assign(f, { start: pr.cont && !pr.cont.own ? pr.cont.n : W(), at: pr.cont && !pr.cont.own ? pr.cont.at : null, edge: 3, edgeSym: 'k', steps: [{ a: 'inc', side: 'both', times: '', every: 1, n: 1 }] }); full(); };
     if (q('#fm-start')) {
-      q('#fm-start').oninput = e => { form().start = num(e.target); if (pr.form.at != null && pr.cont && pr.form.start !== pr.cont.n) pr.form.at = null; else if (pr.cont && !pr.cont.own && pr.form.start === pr.cont.n) pr.form.at = pr.cont.at; live(); };
+      q('#fm-start').oninput = e => { form().start = num(e.target); if (pr.place && pr.place.win) ; else if (pr.form.at != null && pr.cont && pr.form.start !== pr.cont.n) pr.form.at = null; else if (pr.cont && !pr.cont.own && pr.form.start === pr.cont.n) pr.form.at = pr.cont.at; live(); };
       q('#fm-edge').oninput = e => { form().edge = num(e.target) || 0; live(); };
       q('#fm-esym').onchange = e => { form().edgeSym = e.target.value; live(); };
       q('#fm-grow').onchange = e => { const v = e.target.value, p = patById(pr, v); form().grow = v ? { pid: v, n: p ? FormCore.period(p) : 1 } : null; full(); };

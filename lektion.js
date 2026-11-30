@@ -85,12 +85,12 @@ const Lek = {
     return `<div class="sec"><h3>Text</h3><textarea class="lk-text" id="lk-ptext" rows="3" placeholder="Beschreibe deinen Pulli (freiwillig)">${esc(pr.text || '')}</textarea></div>
       <div class="sec"><h3>Lektionen</h3>
         <div class="lay-list">${pr.lessons.map((l, i) => `<div class="lay-item lk-item${l.done ? ' done' : ''}" data-i="${i}"><span class="num">${l.done ? '✓' : i + 1}</span>
-          <span class="nm"><b>${esc(l.name)}</b><small>${[(l.text || '').trim() ? 'Text' : '', this.hasChart(l) ? 'Strickschrift' : '', this.hasChart(l) && l.abs > startAbs(l) ? `Reihe ${rowNo(l, l.abs) || 1}` : ''].filter(Boolean).join(' · ') || 'noch leer'}</small></span>
+          <span class="nm"><b>${esc(l.name)}</b>${l.cont ? `<small class="bz-up">↳ ${Basis.text(l)}${l.mir ? ' · gespiegelt' : ''}${l.place && l.place.fix ? ' · fixiert' : ''}</small>` : l.mir ? '<small class="bz-up">gespiegelt</small>' : ''}<small>${[(l.text || '').trim() ? 'Text' : '', this.hasChart(l) ? 'Strickschrift' : '', this.hasChart(l) && l.abs > startAbs(l) ? `Reihe ${rowNo(l, l.abs) || 1}` : ''].filter(Boolean).join(' · ') || 'noch leer'}</small>${l.cont || Basis.cands(l).length ? `<select class="bz-sel" data-base title="Baut auf">${Weiter.options(l)}</select>` : ''}</span>
           <span class="lk-btns"><button class="btn ghost icon" data-a="up" title="Nach oben" ${i ? '' : 'disabled'}>▲</button>
           <button class="btn ghost icon" data-a="down" title="Nach unten" ${i < n - 1 ? '' : 'disabled'}>▼</button>
           <button class="btn" data-a="edit">Bearbeiten</button><button class="btn primary" data-a="start">Starten</button>
           <button class="btn ghost icon" data-a="more" title="Mehr">⋯</button></span></div>`).join('') || '<p class="hint">Noch keine Lektion.</p>'}</div>
-        <div class="row-btns"><button class="btn" id="lk-add">+ Lektion</button></div>${!pr.patterns.length && Lib.patternsOf(pr).length ? '<div class="row-btns"><button class="btn ghost" id="pj-take">Alle Muster in „Meine Muster“ übernehmen</button></div>' : ''}</div>
+        <div class="row-btns"><button class="btn" id="lk-add">+ Lektion</button>${Basis.clip ? `<button class="btn" id="lk-paste">Einfügen: ${esc(Basis.clip.l.name)}${Basis.clip.mir ? ' (gespiegelt)' : ''}</button>` : ''}</div>${!pr.patterns.length && Lib.patternsOf(pr).length ? '<div class="row-btns"><button class="btn ghost" id="pj-take">Alle Muster in „Meine Muster“ übernehmen</button></div>' : ''}</div>
       <div class="sec"><h3>Garn</h3>
         <label class="gn-row"><span>Garn der Anleitung</span><select id="lk-ya">${Garn.options(a, 'nicht gewählt')}</select></label>
         <label class="gn-row"><span>Ich stricke mit</span><select id="lk-yb">${Garn.options(b, 'wie Anleitung')}</select></label>
@@ -101,12 +101,14 @@ const Lek = {
     const q = s => body.querySelector(s), redraw = () => Proj.render();
     q('#lk-ptext').oninput = e => this.type(pr, 'text', e.target.value);
     q('#lk-add').onclick = () => this.add(pr);
+    if (q('#lk-paste')) q('#lk-paste').onclick = () => Basis.paste(pr);
     q('#lk-ynew').onclick = () => Garn.dialog(null, redraw);
     const set = (f, id) => { pr.yarn = { ...(pr.yarn || {}) }; pr.yarn[f] = Garn.pick(id, pr.yarn[f]); saveNow(); redraw(); };
     q('#lk-ya').onchange = e => set('a', e.target.value);
     q('#lk-yb').onchange = e => set('b', e.target.value);
     body.querySelectorAll('.lk-item').forEach(el => {
-      const i = +el.dataset.i, L = pr.lessons, l = L[i];
+      const i = +el.dataset.i, L = pr.lessons, l = L[i], bs = el.querySelector('[data-base]');
+      if (bs) bs.onchange = () => Weiter.choose(l, bs.value, t => { saveNow(); if (bs.value === 'join' && l.cont && l.cont.join) this.edit(l); else redraw(); if (t) toast(t, 2500); });
       el.querySelectorAll('[data-a]').forEach(b => b.onclick = () => {
         const a = b.dataset.a;
         if (a === 'up' && i > 0) { [L[i - 1], L[i]] = [L[i], L[i - 1]]; saveNow(); redraw(); }
@@ -122,13 +124,18 @@ const Lek = {
   menu(pr, l) {
     const s = sheet(`<h3>${esc(l.name)}</h3><div class="menu-list">
       <button class="btn" data-m="done">${l.done ? 'Wieder als offen markieren' : 'Als fertig markieren'}</button>
+      <button class="btn" data-m="copy">Kopieren</button>
+      <button class="btn" data-m="copym">Kopieren und spiegeln</button>
+      <button class="btn" data-m="mir">Diese spiegeln</button>
       <button class="btn" data-m="dup">Duplizieren</button>
       <button class="btn danger" data-m="del">Löschen</button>
       <button class="btn ghost" data-close>Abbrechen</button></div>`);
     s.root.querySelectorAll('[data-m]').forEach(b => b.onclick = async () => {
       s.close(); const m = b.dataset.m, i = pr.lessons.indexOf(l);
-      if (m === 'done') l.done = !l.done;
-      if (m === 'dup') pr.lessons.splice(i + 1, 0, Object.assign(JSON.parse(JSON.stringify(l)), { id: uid(), name: l.name + ' (Kopie)', done: false })), toStart(pr.lessons[i + 1]);
+      if (m === 'done') { if (l.done) Basis.open(l); else if (!l.layout.length) l.done = true; else await Basis.askRow(l, 'Als fertig markieren', 'Wenn du sie schon gestrickt hast, musst du sie hier nicht abhaken. Trag nur die letzte Reihe ein.'); }
+      if (m === 'copy' || m === 'copym') Basis.copy(l, m === 'copym');
+      if (m === 'mir') { if (Weiter.begun(l) && !await ask(`„${l.name}“ spiegeln?`, { text: 'Hier ist schon gestrickt. Links und rechts werden vertauscht. Nochmal spiegeln macht es rückgängig.', ok: 'Spiegeln' })) return; Basis.fresh(l); Basis.mirror(l); toast('Gespiegelt'); }
+      if (m === 'dup') pr.lessons.splice(i + 1, 0, Object.assign(JSON.parse(JSON.stringify(l)), { id: uid(), name: l.name + ' (Kopie)', done: false, fin: undefined })), toStart(pr.lessons[i + 1]);
       if (m === 'del') { if (!await ask(`Lektion „${l.name}“ löschen?`, { text: 'Text und Strickschrift dieser Lektion sind danach weg.', ok: 'Löschen', danger: true })) return; pr.lessons = pr.lessons.filter(x => x !== l); }
       saveNow(); Proj.render();
     });
@@ -154,8 +161,9 @@ const Lek = {
   },
 
   /* ---------- Lektion stricken ---------- */
-  start(l) {
-    saveNow(); cur = l; Weiter.sync(l);
+  async start(l) {
+    saveNow(); if (!await Basis.ready(l)) return;
+    cur = l; Weiter.sync(l);
     if (this.hasChart(l)) show('knit'); else show('les');
   },
   startRoot(pr) { const l = pr.lessons.find(x => !x.done) || pr.lessons[0]; if (l) this.start(l); else { cur = pr; toast('Leg zuerst eine Lektion an'); show('proj'); } },
@@ -167,7 +175,7 @@ const Lek = {
     const { root, i } = this.nav(l);
     el.querySelectorAll('[data-n]').forEach(b => b.onclick = () => {
       const a = b.dataset.n;
-      if (a === 'done') { l.done = !l.done; saveNow(); redraw(); }
+      if (a === 'done') { if (l.done) Basis.open(l); else l.done = true; saveNow(); redraw(); }
       if (a === 'prev') this.start(root.lessons[i - 1]);
       if (a === 'next') this.start(root.lessons[i + 1]);
     });
@@ -184,8 +192,8 @@ const Lek = {
     if (!this.isLesson(l)) { el.hidden = true; el.innerHTML = ''; return; }
     const { root, i, html } = this.nav(l), open = l.open !== false;
     el.hidden = false;
-    el.innerHTML = `<button class="lk-strip" data-t>${open ? '▾' : '▸'} <b>${i + 1}. ${esc(l.name)}</b></button>${open ? `<div class="lk-in">${(l.text || '').trim() ? `<div class="lk-read">${this.html(l, root, true)}</div>` : ''}${this.notes(l, root)}${FormUI.stripHtml(l)}${html}</div>` : ''}`;
-    FormUI.bindStrip(el, l);
+    el.innerHTML = `<button class="lk-strip" data-t>${open ? '▾' : '▸'} <b>${i + 1}. ${esc(l.name)}</b></button>${open ? `<div class="lk-in">${(l.text || '').trim() ? `<div class="lk-read">${this.html(l, root, true)}</div>` : ''}${this.notes(l, root)}${Basis.strip(l)}${FormUI.stripHtml(l)}${html}</div>` : ''}`;
+    FormUI.bindStrip(el, l); Basis.bindStrip(el);
     el.querySelector('[data-t]').onclick = () => { l.open = !open; saveSoon(); this.strip(); };
     const top = () => { const x = el.querySelector('.lk-in'); return x ? x.scrollTop : 0; };
     this.bind(el, l, () => { const t = top(); this.strip(); const x = el.querySelector('.lk-in'); if (x) x.scrollTop = t; });

@@ -4,33 +4,33 @@
    rows = Reihen davor insgesamt, k = Reihen seit Messpunkt 1 (null = keiner), n/at = Maschen und Platz am Ende.
    Solange die Lektion nicht begonnen ist, holt sie sich diese Werte immer frisch. */
 const Weiter = {
-  before(l) { const L = rootOf(l).lessons || []; return L.slice(0, Math.max(0, L.indexOf(l))).filter(Lek.hasChart); },
-  prev(l) { return l.cont && (rootOf(l).lessons || []).find(x => x.id === l.cont.id && x !== l); },
+  prev(l) { const p = l.cont && Basis.find(l, l.cont.id); return p === l ? null : p; },
   begun: l => l.abs > startAbs(l) || Object.values(l.edits || {}).some(e => Object.keys(e.s || {}).length || Object.keys(e.y || {}).length),
-  data(p, own) {
+  data(p, own, last) {
     invalidateMasks(p);
-    const st = stopOf(p), end = st.on ? st.i : p.done ? p.abs : p.abs - 1, i = Math.max(-1, end);
+    const st = stopOf(p), i = last === undefined ? Basis.end(p) : last;
     const lay = knitLayout(p, i + 4), s = lay.shape, c = p.cont || {};
-    const k = st.on && st.mp1 !== null ? st.i - st.mp1 : p.stop && p.stop.mode === 'row' && c.k != null && i >= 0 ? c.k + FormCore.counted(p.pre) + i + 1 : null;
+    const k = st.on && st.mp1 !== null ? i - st.mp1 : p.stop && p.stop.mode === 'row' && c.k != null && i >= 0 ? c.k + FormCore.counted(p.pre) + i + 1 : null;
     const n = s.on ? s.hi(i + 1) - s.lo(i + 1) : rowStitchCols(lay, i + 1).length;
-    return { id: p.id, name: p.name, own: !!own, end: i, sure: st.on || !!p.done, base: own ? 0 : (c.base || 0) + i + 1, rows: (c.rows || 0) + (i >= 0 ? rowNo(p, i) : 0), k, n,
+    return { id: p.id, name: p.name, own: !!own, end: i, sure: st.on || !!p.done || !p.layout.length, base: own ? 0 : (c.base || 0) + i + 1, rows: (c.rows || 0) + (i >= 0 ? rowNo(p, i) : 0), k, n,
       at: s.on ? s.lo(i + 1) - s.eL : 0, ws: !p.round && i >= 0 ? !wsOfAbs(p, i) : FormCore.firstWS(p.pre, p.firstWS) };
   },
   same: (a, b) => ['end', 'base', 'rows', 'k', 'n', 'at', 'ws'].every(f => a[f] === b[f]),
   apply(l, p, d) {
     const old = l.cont; l.cont = d; l.round = p.round; l.firstWS = !!d.ws;
-    if (!d.own && l.form && l.form.on && (!old || l.form.start === old.n || l.form.at != null)) { l.form.start = d.n; l.form.at = d.at; }
+    if (!d.own && l.form && l.form.on && !(l.place && l.place.win) && (!old || l.form.start === old.n || l.form.at != null)) { l.form.start = d.n; l.form.at = d.at; }
     invalidateMasks(l); l.vk = null;
   },
   // vor dem Öffnen: Werte der Lektion davor übernehmen, wenn hier noch nichts gestrickt ist
   sync(l) {
     if (!l || !l.cont) return;
+    if (l.cont.join) { Join.refresh(l); return; }
     const p = this.prev(l); if (!p) return;
     const d = this.data(p, l.cont.own);
     if (!this.same(d, l.cont) && !this.begun(l)) { this.apply(l, p, d); saveSoon(); }
     else { l.cont.name = p.name; l.cont.sure = d.sure; }
   },
-  stale(l) { const p = this.prev(l); return !!p && !this.same(this.data(p, l.cont.own), l.cont); },
+  stale(l) { if (l.cont && l.cont.join) return false; const p = this.prev(l); return !!p && !this.same(this.data(p, l.cont.own), l.cont); },
   // Muster und Anordnung als Kopie; gleiche Muster werden nicht doppelt angelegt, eigene bleiben
   takeChart(l, p) {
     const key = x => JSON.stringify({ ...x, id: 0, ve: 0 }), map = {};
@@ -40,7 +40,7 @@ const Weiter = {
       map[x.id] = c.id;
     }
     l.layout = p.layout.map(it => ({ ...it, id: uid(), ...(it.kind === 'pat' ? { pid: map[it.pid] } : {}) }));
-    l.view = p.view;
+    l.view = p.view; delete l.place; if (p.mir) l.mir = true; else delete l.mir;
     const f = p.form || {};
     if (f.on) {
       const g = f.grow && f.grow.pid ? { pid: f.grow.pid[0] === '*' ? f.grow.pid : map[f.grow.pid], n: f.grow.n } : null;
@@ -48,18 +48,44 @@ const Weiter = {
     } else if (l.form) l.form.at = l.form.on ? 0 : null;
     if (p.stop && p.stop.r && !(l.stop && l.stop.r)) l.stop = { ...(l.stop || { mode: '' }), r: p.stop.r };
   },
-  off(l) { delete l.cont; if (l.form) l.form.at = null; invalidateMasks(l); l.vk = null; },
+  off(l) { delete l.cont; delete l.place; if (l.form) l.form.at = null; invalidateMasks(l); l.vk = null; },
   // Kopierte Projekte: neue Nummern für die Lektionen, Verbindungen bleiben erhalten
   newIds(root) {
     const map = {}; (root.lessons || []).forEach(l => { const n = uid(); map[l.id] = n; l.id = n; });
-    (root.lessons || []).forEach(l => { if (l.cont && map[l.cont.id]) l.cont.id = map[l.cont.id]; });
+    (root.lessons || []).forEach(l => { if (!l.cont) return; if (map[l.cont.id]) l.cont.id = map[l.cont.id]; for (const b of l.cont.join ? l.cont.join.blocks : []) if (b.src.startsWith('les:') && map[b.src.slice(4)]) b.src = 'les:' + map[b.src.slice(4)]; });
+  },
+  // Auswahl „baut auf …“ (in der Lektion und in der Liste)
+  options(l) {
+    const c = l.cont, list = Basis.cands(l), p = this.prev(l), o = (v, t, on) => `<option value="${v}" ${on ? 'selected' : ''}>${t}</option>`;
+    return o('', '– neu anfangen –', !c) + (c && !c.join && (!p || !list.includes(p)) ? o(c.id, 'baut auf: ' + esc(p ? p.name : c.name), true) : '')
+      + list.map(x => o(x.id, 'baut auf: ' + esc(x.name), c && !c.join && c.id === x.id)).join('') + (list.length || (c && c.join) ? o('join', 'baut auf mehreren Teilen …', c && c.join) : '');
+  },
+  // done(Text) zeichnet danach neu; ohne Text wurde abgebrochen
+  async choose(l, v, done) {
+    if (!v) { this.off(l); done('Fängt neu an'); return; }
+    if (v === 'join') {
+      if (l.cont && l.cont.join) return;
+      if (l.layout.length && !await ask('Mehrere Teile zusammenfügen?', { text: 'Die Anordnung dieser Lektion wird aus den Teilen neu gebaut. Deine gezeichneten Muster bleiben erhalten.', ok: 'Zusammenfügen' })) { done(); return; }
+      Join.start(l); Join.refresh(l); if (l.abs <= 0) l.abs = startAbs(l); done('Teile und Maschen kannst du in der Lektion einstellen'); return;
+    }
+    const p = Basis.find(l, v); if (!p) { done(); return; }
+    const go = own => { if (!own) this.takeChart(l, p); else delete l.place; this.apply(l, p, this.data(p, own)); if (l.abs <= 0) l.abs = startAbs(l); done(own ? `Baut jetzt auf „${p.name}“ auf` : 'Strickschrift übernommen'); };
+    if (!p.layout.length) { go(true); return; }
+    let picked = false; const has = l.layout.length > 0;
+    const s = sheet(`<h3>Baut auf „${esc(p.name)}“ auf</h3>${has ? '<p class="hint">Diese Lektion hat schon eine Strickschrift.</p>' : ''}<div class="menu-list">
+      ${has ? '<button class="btn primary" data-k="own">Meine Strickschrift behalten</button>' : ''}
+      <button class="btn ${has ? '' : 'primary'}" data-k="take">${has ? 'Anordnung durch die von' : 'Strickschrift von'} „${esc(p.name)}“ ${has ? 'ersetzen' : 'übernehmen, Muster läuft weiter'}</button>
+      ${has ? '' : '<button class="btn" data-k="own">Eigenes Muster, das zeichne ich selbst</button>'}
+      <button class="btn ghost" data-close>Abbrechen</button></div>${has ? '<p class="hint">Deine gezeichneten Muster bleiben in beiden Fällen erhalten.</p>' : ''}`, { onClose: () => { if (!picked) done(); } });
+    s.root.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { picked = true; s.close(); go(b.dataset.k === 'own'); });
   },
   html(l) {
-    const list = this.before(l), c = l.cont; if (!list.length && !c) return '';
-    const p = this.prev(l), opts = list.map(x => `<option value="${x.id}" ${c && c.id === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
-    return `<div class="sec wt"><h3>Anschluss</h3><label class="gn-row"><span>Weiter nach</span><select id="wt-sel"><option value="">– neu anfangen –</option>${c && (!p || !list.includes(p)) ? `<option value="${c.id}" selected>${esc(p ? p.name : c.name)}</option>` : ''}${opts}</select></label>
-      ${!c ? '<p class="hint">Übernimmt Maschenzahl, Strickschrift und Markierer der Lektion davor. Die Musterreihe läuft weiter.</p>' : `
-      <p class="fm-ok">${c.n} Maschen · beginnt mit ${l.round ? 'Runde' : c.ws ? 'einer Rückreihe' : 'einer Hinreihe'} (insgesamt Reihe ${c.rows + 1})${c.k != null ? ` · Markierer liegt ${c.k} Reihen darunter` : ''}</p>
+    const c = l.cont; if (!c && !Basis.cands(l).length) return '';
+    const p = this.prev(l), sel = `<label class="gn-row"><span>Diese Lektion</span><select id="wt-sel">${this.options(l)}</select></label>`;
+    if (c && c.join) return `<div class="sec wt"><h3>Baut auf</h3>${sel}${Join.html(l)}</div>`;
+    return `<div class="sec wt"><h3>Baut auf</h3>${sel}
+      ${!c ? '<p class="hint">Sie kann auf einer oder mehreren Lektionen weitergehen. Die Lektion darunter siehst du dann beim Stricken blass.</p>' : `
+      ${c.n ? `<p class="fm-ok">${c.own ? '' : `${c.n} Maschen · `}beginnt mit ${l.round ? 'Runde' : c.ws ? 'einer Rückreihe' : 'einer Hinreihe'} (insgesamt Reihe ${c.rows + 1})${c.k != null ? ` · Markierer liegt ${c.k} Reihen darunter` : ''}</p>` : ''}
       ${!p ? '<p class="fm-warn">Die Lektion davor gibt es nicht mehr. Die übernommenen Werte bleiben.</p>' : ''}
       ${p && !c.sure ? `<p class="fm-warn">„${esc(p.name)}“ hat kein Ende. Gerechnet wird ab dem, was dort bisher gestrickt ist (Reihe ${c.rows}).</p>` : ''}
       ${p && this.begun(l) && this.stale(l) ? '<p class="fm-warn">Die Lektion davor hat sich geändert. Hier ist schon gestrickt, darum bleibt alles wie es ist.</p><div class="row-btns"><button class="btn" id="wt-new">Neue Werte übernehmen</button></div>' : ''}
@@ -68,18 +94,8 @@ const Weiter = {
   bind(body, l) {
     const q = s => body.querySelector(s), sel = q('#wt-sel'); if (!sel) return;
     const done = t => { saveNow(); Proj.render(); if (t) toast(t, 2500); };
-    sel.onchange = () => {
-      if (!sel.value) { this.off(l); done(); return; }
-      const p = rootOf(l).lessons.find(x => x.id === sel.value); if (!p) return;
-      const go = own => { if (!own) { this.takeChart(l, p); } this.apply(l, p, this.data(p, own)); if (l.abs <= 0) l.abs = startAbs(l); done(own ? 'Angeschlossen' : 'Strickschrift übernommen'); };
-      if (!l.layout.length) { go(false); return; }
-      let picked = false;
-      const s = sheet(`<h3>Weiter nach „${esc(p.name)}“</h3><p class="hint">Diese Lektion hat schon eine Strickschrift.</p><div class="menu-list">
-        <button class="btn primary" data-k="own">Meine behalten, nur weiterzählen</button>
-        <button class="btn" data-k="take">Anordnung durch die von „${esc(p.name)}“ ersetzen</button>
-        <button class="btn ghost" data-close>Abbrechen</button></div><p class="hint">Deine gezeichneten Muster bleiben in beiden Fällen erhalten.</p>`, { onClose: () => { if (!picked) Proj.render(); } });
-      s.root.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { picked = true; s.close(); go(b.dataset.k === 'own'); });
-    };
+    sel.onchange = () => this.choose(l, sel.value, done);
+    if (l.cont && l.cont.join) Join.bind(body, l, () => done());
     const n = q('#wt-new'); if (n) n.onclick = () => { const p = this.prev(l); this.apply(l, p, this.data(p, l.cont.own)); done('Übernommen'); };
     const c = q('#wt-chart'); if (c) c.onclick = async () => {
       if (!await ask('Strickschrift nochmal übernehmen?', { text: 'Die Anordnung dieser Lektion wird durch die der Lektion davor ersetzt. Gezeichnete Muster, Form und Ende bleiben.', ok: 'Übernehmen' })) return;

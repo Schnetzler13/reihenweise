@@ -171,7 +171,7 @@ function newProject({ name, round = false, firstWS = false }) {
   };
 }
 // Fortschritt auf Anfang (mit Reihen vor dem Muster beginnt es darunter)
-const toStart = pr => { pr.abs = startAbs(pr); pr.vk = null; if (pr.stop) pr.stop.extra = 0; };
+const toStart = pr => { pr.abs = startAbs(pr); pr.vk = null; if (pr.stop) pr.stop.extra = 0; delete pr.fin; };
 const patById = (pr, id) => pr.patterns.find(p => p.id === id);
 // unabhängige Kopie (spätere Änderungen am Original wirken sich nicht aus)
 const copyPattern = p => { const c = Object.assign(JSON.parse(JSON.stringify(p)), { id: uid(), ve: null }); delete c.folder; delete c.src; return c; };
@@ -236,7 +236,7 @@ function projectTotal(pr) {
   for (const it of pr.layout) {
     if (it.kind !== 'pat') continue;
     const p = patById(pr, it.pid); if (!p) continue;
-    T = Math.max(T, totalRows(p) + (pr.cont && pr.cont.base ? offOf(pr, it) : Math.max(0, it.off || 0)));
+    T = Math.max(T, totalRows(p) + (pr.cont && (pr.cont.base || pr.cont.join) ? offOf(pr, it) : Math.max(0, it.off || 0)));
   }
   return T || Infinity;
 }
@@ -339,7 +339,7 @@ function itemMask(pr, it, p, n) {
   let m = maskCache.get(it);
   if (!m || m.n < n || m.p !== p) {
     const N = Math.max(n, m && m.p === p ? m.n * 2 : 0, 64), off = offOf(pr, it);
-    m = edgeMaskSeq(p, N, i => rowAtOff(p, i, off).r, i => wsOfAbs(pr, i), itemEdits(pr, it));
+    m = edgeMaskSeq(p, N, i => rowAtOff(p, i, off).r, i => wsOfAbs(pr, i) !== !!pr.mir, itemEdits(pr, it));
     m.n = N; m.p = p; maskCache.set(it, m);
   }
   return m;
@@ -471,7 +471,7 @@ function rowStitchCols(lay, d) {
 }
 const plainName = it => `${it.n} M ${it.s === 'p' ? 'links' : 'rechts'}`;
 // Text zum Startversatz eines eingesetzten Musters
-const offText = it => cur && cur.cont && cur.cont.base && patById(cur, it.pid) ? `beginnt mit Musterreihe ${rowAtOff(patById(cur, it.pid), 0, offOf(cur, it)).r + 1}` : !it.off ? '' : it.off > 0 ? `startet in Reihe ${cur ? rowNo(cur, it.off) : it.off + 1}` : `beginnt in Reihe ${cur ? rowNo(cur, 0) : 1} mit Musterreihe ${1 - it.off}`;
+const offText = it => cur && cur.cont && (cur.cont.base || cur.cont.join) && patById(cur, it.pid) ? `beginnt mit Musterreihe ${rowAtOff(patById(cur, it.pid), 0, offOf(cur, it)).r + 1}` : !it.off ? '' : it.off > 0 ? `startet in Reihe ${cur ? rowNo(cur, it.off) : it.off + 1}` : `beginnt in Reihe ${cur ? rowNo(cur, 0) : 1} mit Musterreihe ${1 - it.off}`;
 
 function clearCableAt(p, r, c) {
   const s = p.sym[r][c];
@@ -756,7 +756,7 @@ function layoutThumb(cv, pr, { labels = false, maxCell = 10, sel = -1 } = {}) {
     if (labels) {
       ctx.strokeStyle = '#2d2620'; ctx.lineWidth = 1; ctx.strokeRect(ox + x * cs + .5, oy + .5, s.w * cs - 1, rows * cs - 1);
       // Start-Markierung: hier beginnt Musterreihe 1 (bei verschobenen Mustern)
-      if (s.p && !s.ext && s.it.off && !(pr.cont && pr.cont.base)) {
+      if (s.p && !s.ext && s.it.off && !(pr.cont && (pr.cont.base || pr.cont.join))) {
         for (let i = 0; i < rows; i++) {
           const rr = rowAtOff(s.p, i, s.it.off);
           if (rr.r === 0 && rr.sat === 0) {
@@ -832,7 +832,7 @@ class ViewBase {
       cv.setPointerCapture(e.pointerId);
       const q = pos(e); pts.set(e.pointerId, q);
       if (pts.size === 1) {
-        g = { type: 'one', sx: q.x, sy: q.y, ox: this.v.ox, oy: this.v.oy, t0: Date.now(), moved: false, paint: false };
+        g = { type: 'one', sx: q.x, sy: q.y, ox: this.v.ox, oy: this.v.oy, t0: Date.now(), moved: false, paint: false, mv: this.isEdit ? null : Basis.grab() };
         if (this.isEdit && editMode !== 'pan') { g.paint = true; Editor.strokeStart(); Editor.paintLine(this, q.x, q.y); }
       } else if (pts.size === 2) {
         if (g && g.paint) Editor.strokeCancel();
@@ -848,6 +848,7 @@ class ViewBase {
         const dx = q.x - g.sx, dy = q.y - g.sy;
         if (Math.abs(dx) + Math.abs(dy) > 7) g.moved = true;
         if (g.paint) { if (tool.kind !== 'cab') Editor.paintLine(this, q.x, q.y); return; }
+        if (g.mv) { if (g.moved) Basis.drag(g.mv, Math.round(dx / v.cs), -Math.round(dy / v.cs)); return; }
         if (g.moved) { v.ox = g.ox + dx; v.oy = g.oy + dy; this.draw(); }
       } else if (g.type === 'pinch' && pts.size >= 2) {
         const [a, b] = [...pts.values()];
@@ -1174,6 +1175,7 @@ class KnitView extends ViewBase {
         if (rr.r === 0 && rr.sat === 0) { ctx.fillStyle = '#2d6a8a'; ctx.fillRect(x0, this.rowY(dd) + cs - 2, w, 4); }
       }
     }
+    Basis.draw(this, ctx, lay);
     // Schildchen über der aktiven Reihe: welches Muster, welche Musterreihe
     if (active >= 0 && lay.segs.some(s => !s.plain)) {
       ctx.font = `bold 11px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -1540,6 +1542,7 @@ const Proj = {
   render() {
     const pr = cur;
     const les = Lek.isLesson(pr), swe = !les && Lek.isSweater(pr);
+    if (les) Weiter.sync(pr);
     $('#proj-title').textContent = pr.name;
     $('#proj-home').textContent = les ? '‹ ' + (rootOf(pr).name || 'Projekt') : '‹ Projekte';
     $('#btn-ptoknit').textContent = les || Lek.starts(pr) ? 'Starten' : 'Stricken';
@@ -1622,7 +1625,7 @@ const Proj = {
     ctl.innerHTML = `<div class="off-box"><span><b>${esc(p.name)}</b> ${offText(it) || 'startet in Reihe ' + rowNo(cur, 0)}</span>
       <button class="btn" data-o="1" title="Später beginnen (hoch)">▲</button>
       <button class="btn" data-o="-1" title="Früher beginnen (runter)">▼</button>
-      ${it.off && !(pr.cont && pr.cont.base) ? '<button class="btn ghost" data-o="0">Zurück auf 1</button>' : ''}
+      ${it.off && !(pr.cont && (pr.cont.base || pr.cont.join)) ? '<button class="btn ghost" data-o="0">Zurück auf 1</button>' : ''}
       <button class="btn ghost icon" data-o="x" title="Fertig">✕</button></div>`;
     ctl.querySelectorAll('[data-o]').forEach(b => b.onclick = () => {
       const o = b.dataset.o;
@@ -1633,7 +1636,7 @@ const Proj = {
   shift(d) {
     const pr = cur, it = pr.layout[this.sel];
     if (!it || it.kind !== 'pat') return;
-    it.off = d === null ? 0 : clamp((it.off || 0) + d, -500, 500);
+    it.off = d === null ? 0 : clamp((it.off || 0) + d, -5000, 5000);
     pr.vk = null; invalidateMasks(pr); saveSoon();
     this.drawPreview();
     const sub = $(`#proj-body .lay-item:not(.lk-item)[data-i="${this.sel}"] small`);
@@ -1733,7 +1736,8 @@ const knitView = new KnitView($('#knit-wrap'), $('#knit-cv'));
 const Knit = {
   enter() {
     const pr = cur;
-    invalidateMasks(pr); // Muster können im Editor geändert worden sein
+    invalidateMasks(pr); if (pr.cont) Basis.fresh(pr); // Muster können im Editor geändert worden sein
+    Basis.moving = false; Basis.bar();
     this.sel = -1; this.selUI();
     this.eundo = []; this.eredo = []; this.toggleEdit(false);
     $('#knit-main').classList.toggle('left', SET.btnLeft);
@@ -1854,7 +1858,7 @@ const Knit = {
   ETOOLS: ['erase', 'k', 'p', 'k2tog', 'ssk', 'cdd', 'p2tog', 'ssp', 'p3tog', 'yo', 'm1', 'm1p', 'sl', 'ns'],
   toggleEdit(on = !this.editing) {
     this.editing = on;
-    if (on) { this.sel = -1; this.selUI(); $('#info').hidden = true; }
+    if (on) { Basis.moving = false; Basis.bar(); this.sel = -1; this.selUI(); $('#info').hidden = true; }
     $('#btn-kbrush').classList.toggle('on', on);
     $('#knit-main').classList.toggle('editing', on);
     this.editBar(); knitView.draw();
@@ -1949,7 +1953,7 @@ const Knit = {
     this.eredo = [];
     saveSoon(); this.update(); this.editBar();
     // Rückmeldung
-    const side = wsOfAbs(pr, d0) ? 'links' : 'rechts', delta = line ? 1 : (DELTA[t] || 0);
+    const side = wsOfAbs(pr, d0) !== !!pr.mir ? 'links' : 'rechts', delta = line ? 1 : (DELTA[t] || 0);
     const what = removeMode ? 'zurückgesetzt' : line ? 'Umschlag' : SYM[t].name;
     if (times > 1) {
       const pos = `${(fromRight ? distR : distL) + 1}. ${line ? 'Linie' : 'Masche'} vom ${fromRight ? 'rechten' : 'linken'} Rand`;
@@ -1970,7 +1974,7 @@ const Knit = {
   shift(d) {
     const pr = cur, it = pr.layout[this.sel];
     if (!it || it.kind !== 'pat') return;
-    it.off = d === null ? 0 : clamp((it.off || 0) + d, -500, 500);
+    it.off = d === null ? 0 : clamp((it.off || 0) + d, -5000, 5000);
     invalidateMasks(pr); saveSoon();
     this.selUI(); this.update();
   },
@@ -1982,7 +1986,7 @@ const Knit = {
     box.innerHTML = `<span><b>${esc(p.name)}</b> ${offText(it) || 'startet in Reihe ' + rowNo(cur, 0)}</span>
       <button class="btn" data-o="1" title="Hoch – später beginnen (Pfeiltaste ↑)">▲</button>
       <button class="btn" data-o="-1" title="Runter – früher beginnen (Pfeiltaste ↓)">▼</button>
-      ${it.off && !(pr.cont && pr.cont.base) ? '<button class="btn ghost" data-o="0">Zurück auf 1</button>' : ''}
+      ${it.off && !(pr.cont && (pr.cont.base || pr.cont.join)) ? '<button class="btn ghost" data-o="0">Zurück auf 1</button>' : ''}
       <button class="btn primary" data-o="x">Fertig</button>`;
     box.querySelectorAll('[data-o]').forEach(b => b.onclick = () => {
       const o = b.dataset.o;
