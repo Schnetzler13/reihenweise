@@ -11,8 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-192.png">
-<link rel="stylesheet" href="style.css?v=15">
-<link rel="stylesheet" href="schnitt.css?v=15">
+<link rel="stylesheet" href="style.css?v=16">
 <title>Reihenweise</title>
 </head>
 <body>
@@ -22,7 +21,7 @@
   <header class="bar">
     <h1>Reihenweise</h1>
     <div class="sp"></div>
-    <button id="btn-cut" class="btn">Schnitte</button>
+    <button id="btn-garn" class="btn">Garne</button>
     <button id="btn-lib" class="btn">Meine Muster</button>
     <button id="btn-import" class="btn ghost icon" title="Projekt-Datei importieren">⤓</button>
   </header>
@@ -31,14 +30,26 @@
   <input type="file" id="file-import" accept=".json,application/json" hidden>
 </section>
 
-<!-- ===== Schnitte nach Maß ===== -->
-<section id="scr-cut" class="screen" hidden>
+<!-- ===== Garne ===== -->
+<section id="scr-garn" class="screen" hidden>
   <header class="bar">
-    <button class="btn ghost" id="cut-back">‹ Projekte</button>
-    <h2 id="cut-title" class="title keep">Schnitte</h2>
+    <button class="btn ghost" data-act="home">‹ Projekte</button>
+    <h2 class="title keep">Garne</h2>
     <div class="sp"></div>
   </header>
-  <main id="cut-body" class="ct-body"></main>
+  <main id="garn-body" class="proj-body"></main>
+  <button id="btn-garnnew" class="fab">+ Neues Garn</button>
+</section>
+
+<!-- ===== Lektion ohne Strickschrift ===== -->
+<section id="scr-les" class="screen" hidden>
+  <header class="bar">
+    <button class="btn ghost" data-act="home">‹ Projekt</button>
+    <h2 id="les-title" class="title keep"></h2>
+    <div class="sp"></div>
+    <button class="btn ghost icon" id="btn-lesedit" title="Lektion bearbeiten">✎</button>
+  </header>
+  <main id="les-body" class="proj-body"></main>
 </section>
 
 <!-- ===== Meine Muster (Bibliothek) ===== -->
@@ -55,7 +66,7 @@
 <!-- ===== Projekt (mehrere Muster nebeneinander) ===== -->
 <section id="scr-proj" class="screen" hidden>
   <header class="bar">
-    <button class="btn ghost" data-act="home">‹ Projekte</button>
+    <button class="btn ghost" id="proj-home" data-act="home">‹ Projekte</button>
     <h2 id="proj-title" class="title keep"></h2>
     <div class="sp"></div>
     <button class="btn ghost icon" id="btn-pset" title="Einstellungen">⚙︎</button>
@@ -103,6 +114,7 @@
     <button class="btn ghost brush" id="btn-kbrush" title="Einzelne Kästchen ändern – nur in dieser Reihe (z. B. Ab-/Zunahmen für den Pullover)">🖌 Ändern</button>
     <button class="btn ghost icon" id="btn-kedit" title="Projekt bearbeiten">✎</button>
   </header>
+  <div id="knit-les" class="knit-les" hidden></div>
   <div class="knit-main" id="knit-main">
     <div class="chart-wrap" id="knit-wrap">
       <canvas id="knit-cv"></canvas>
@@ -130,12 +142,9 @@
 </section>
 
 <div id="toast" class="toast" hidden></div>
-<script src="app.js?v=15"></script>
-<script src="schnitt-core.js?v=15"></script>
-<script src="schnitt-bild.js?v=15"></script>
-<script src="anleitung-core.js?v=15"></script>
-<script src="eigene-core.js?v=15"></script>
-<script src="eigene.js?v=15"></script>
-<script src="schnitt.js?v=15"></script>
+<script src="garn-core.js?v=16"></script>
+<script src="garn.js?v=16"></script>
+<script src="lektion.js?v=16"></script>
+<script src="app.js?v=16"></script>
 </body>
 </html>

@@ -89,10 +89,10 @@ function toast(msg, ms = 2200) {
 }
 
 /* ---------- Einstellungen (global) ---------- */
-const SET = Object.assign({ btnLeft: false, rsArrow: '←' }, JSON.parse(localStorage.getItem('rw-set') || '{}'));
+// Wer die App schon benutzt, behält die bisherige Leserichtung; neu ist rechts nach links voreingestellt
+const SET = Object.assign({ btnLeft: false, rsArrow: localStorage.getItem('rw-seeded') ? '→' : '←' }, JSON.parse(localStorage.getItem('rw-set') || '{}'));
 const saveSet = () => localStorage.setItem('rw-set', JSON.stringify(SET));
-// 30.11.2026: Hinreihe wird von rechts nach links gelesen (einmalig umstellen, danach frei wählbar)
-if (SET.dir !== 2) { SET.rsArrow = '←'; SET.dir = 2; saveSet(); }
+if (!localStorage.getItem('rw-set')) saveSet();   // Vorgabe festhalten, damit sie beim nächsten Start gleich bleibt
 
 /* ---------- Speicher (IndexedDB) ---------- */
 const DB = {
@@ -131,6 +131,8 @@ let cur = null;      // aktuelles Projekt (z. B. „Pullover“)
 let curPat = null;   // Muster, das gerade im Editor bearbeitet wird
 let libEdit = false; // true = Editor bearbeitet ein Muster aus „Meine Muster“
 let saveT;
+// Lektionen liegen in ihrem Projekt – gespeichert wird immer das ganze Projekt
+const rootOf = pr => (pr && projects.find(p => p.lessons && p.lessons.includes(pr))) || pr;
 function saveSoon() {
   if (!cur && !(libEdit && curPat)) return;
   clearTimeout(saveT);
@@ -144,8 +146,9 @@ function saveNow() {
     return;
   }
   if (!cur) return;
-  cur.updated = Date.now();
-  DB.put(cur).catch(e => toast('Speichern fehlgeschlagen: ' + e.message, 4000));
+  const root = rootOf(cur), draft = localStorage.getItem(Lek.DRAFT);
+  root.updated = Date.now();
+  DB.put(root).then(() => { if (draft && localStorage.getItem(Lek.DRAFT) === draft) localStorage.removeItem(Lek.DRAFT); }).catch(e => toast('Speichern fehlgeschlagen: ' + e.message, 4000));
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveNow(); });
 window.addEventListener('pagehide', saveNow);
@@ -187,6 +190,7 @@ function migrate(o) {
     if (!Array.isArray(o.layout)) o.layout = o.patterns.map(p => ({ kind: 'pat', pid: p.id }));
     o.layout.forEach(it => { if (!it.id) it.id = uid(); });
     if (o.abs == null) o.abs = 0;
+    if (Array.isArray(o.lessons)) { o.lessons = o.lessons.filter(l => l && Array.isArray(l.patterns)); o.lessons.forEach(migrate); }
     return o;
   }
   const pat = fixPattern({
@@ -1091,16 +1095,17 @@ class KnitView extends ViewBase {
 let screenNow = 'list';
 function show(name) {
   screenNow = name;
-  for (const s of ['list', 'lib', 'cut', 'proj', 'edit', 'knit']) $('#scr-' + s).hidden = s !== name;
+  for (const s of ['list', 'lib', 'garn', 'proj', 'edit', 'knit', 'les']) $('#scr-' + s).hidden = s !== name;
+  if (name === 'garn') { saveNow(); cur = null; curPat = null; libEdit = false; Garn.render(); }
   if (name === 'lib') { libEdit = true; cur = null; Lib.render(); }
   if (name === 'proj') libEdit = false;
   $('#info').hidden = true;
-  if (name === 'knit') Knit.enter(); else Wake.off();
+  if (name === 'knit') Knit.enter(); else if (name === 'les') { Lek.renderLes(); Wake.on(); } else Wake.off();
   if (name === 'edit') Editor.enter();
   if (name === 'proj') Proj.render();
   if (name === 'list') { saveNow(); cur = null; curPat = null; libEdit = false; List.render(); }
 }
-document.querySelectorAll('[data-act=home]').forEach(b => b.onclick = () => show('list'));
+document.querySelectorAll('[data-act=home]').forEach(b => b.onclick = () => Lek.home());
 // Zurück aus dem Editor: zur Bibliothek oder zum Projekt
 document.querySelectorAll('[data-act=proj]').forEach(b => b.onclick = () => { saveNow(); show(libEdit ? 'lib' : 'proj'); });
 
@@ -1143,6 +1148,9 @@ const Lib = {
   },
 };
 $('#btn-lib').onclick = () => show('lib');
+$('#btn-garn').onclick = () => show('garn');
+$('#btn-garnnew').onclick = () => Garn.dialog(null);
+$('#btn-lesedit').onclick = () => { Proj.sel = -1; show('proj'); };
 $('#btn-libnew').onclick = () => patternDialog('Neues Muster', 'Anlegen & zeichnen', async o => {
   const p = newPattern(o); library.push(p); await DB.put(p, 'lib');
   curPat = p; libEdit = true; show('edit');
@@ -1156,7 +1164,7 @@ const Wake = {
   },
   off() { if (this.lock) { this.lock.release().catch(() => {}); this.lock = null; } },
 };
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && screenNow === 'knit') Wake.on(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && (screenNow === 'knit' || screenNow === 'les')) Wake.on(); });
 
 /* ---------- Sheets / Rückfragen ---------- */
 function sheet(html, { clear = false, onClose } = {}) {
@@ -1225,7 +1233,7 @@ const List = {
       <div class="card" data-id="${pr.id}">
         <canvas width="152" height="152"></canvas>
         <div class="meta"><b>${esc(pr.name)}</b>
-          <small>${pr.patterns.length} Muster${pr.round ? ' · in Runden' : ''}<br>${progressText(pr)}</small></div>
+          <small>${Lek.starts(pr) ? `${pr.lessons.length} Lektion${pr.lessons.length === 1 ? '' : 'en'}<br>${pr.lessons.filter(l => l.done).length} fertig` : `${pr.patterns.length} Muster${pr.round ? ' · in Runden' : ''}<br>${progressText(pr)}`}</small></div>
         <div class="acts">
           <button class="btn primary" data-a="knit">Stricken</button>
           <button class="btn" data-a="edit">Bearbeiten</button>
@@ -1234,11 +1242,12 @@ const List = {
       </div>`).join('');
     el.querySelectorAll('.card').forEach(card => {
       const pr = projects.find(x => x.id === card.dataset.id);
-      layoutThumb(card.querySelector('canvas'), pr);
+      layoutThumb(card.querySelector('canvas'), pr.layout.length ? pr : (pr.lessons || []).find(Lek.hasChart) || pr);
       card.querySelectorAll('[data-a]').forEach(b => b.onclick = () => this.act(pr, b.dataset.a));
     });
   },
   act(pr, a) {
+    if (a === 'knit' && Lek.starts(pr)) { Lek.startRoot(pr); return; }
     if (a === 'knit') { cur = pr; if (!pr.layout.length) { toast('Leg zuerst ein Muster an'); show('proj'); } else show('knit'); return; }
     if (a === 'edit') { cur = pr; Proj.sel = -1; show('proj'); return; }
     const s = sheet(`<h3>${esc(pr.name)}</h3><div class="menu-list">
@@ -1251,7 +1260,7 @@ const List = {
       s.close();
       const m = b.dataset.m;
       if (m === 'ren') { const n = await ask('Neuer Name', { input: pr.name, ok: 'Speichern' }); if (n && n.trim()) { pr.name = n.trim(); await DB.put(pr); this.render(); } }
-      if (m === 'dup') { const c = JSON.parse(JSON.stringify(pr)); Object.assign(c, { id: uid(), name: pr.name + ' (Kopie)', created: Date.now(), updated: Date.now(), abs: 0, vk: null }); projects.push(c); await DB.put(c); this.render(); }
+      if (m === 'dup') { const c = JSON.parse(JSON.stringify(pr)); Object.assign(c, { id: uid(), name: pr.name + ' (Kopie)', created: Date.now(), updated: Date.now(), abs: 0, vk: null }); (c.lessons || []).forEach(l => Object.assign(l, { id: uid(), abs: 0, vk: null, done: false })); projects.push(c); await DB.put(c); this.render(); }
       if (m === 'exp') exportProject(pr);
       if (m === 'del' && await ask(`„${pr.name}“ löschen?`, { text: 'Das Projekt mit allen Mustern und deinem Fortschritt ist danach weg. Das kann nicht rückgängig gemacht werden.', ok: 'Endgültig löschen', danger: true })) {
         try { await DB.del(pr.id); projects = projects.filter(x => x.id !== pr.id); this.render(); toast('Gelöscht'); }
@@ -1262,14 +1271,15 @@ const List = {
   newDialog() {
     const s = sheet(`<h3>Neues Projekt</h3>
       <label><span>Name</span><input type="text" id="n-name" value="Pullover"></label>
-      <p class="hint">Ein Projekt kann mehrere Muster enthalten, die nebeneinander liegen (z. B. A.1, A.7, Zopf …).</p>
+      <label><span>Was wird es?</span><select id="n-kind"><option value="les">Pulli mit Lektionen</option><option value="pat">Nur Muster nebeneinander</option></select></label>
       <label><span>Strickart</span><select id="n-round"><option value="0">Flach (hin & zurück)</option><option value="1">In Runden</option></select></label>
       <label><span>Reihe 1 ist eine …</span><select id="n-ws"><option value="0">Hinreihe</option><option value="1">Rückreihe</option></select></label>
       <div class="row-btns"><button class="btn" data-close>Abbrechen</button><button class="btn primary" id="n-ok">Anlegen</button></div>`);
     s.root.querySelector('#n-ok').onclick = async () => {
       const pr = newProject({ name: s.root.querySelector('#n-name').value.trim() || 'Projekt',
         round: s.root.querySelector('#n-round').value === '1', firstWS: s.root.querySelector('#n-ws').value === '1' });
-      projects.push(pr); await DB.put(pr); s.close(); cur = pr; show('proj');
+      if (s.root.querySelector('#n-kind').value === 'les') Object.assign(pr, { sweater: true, lessons: [], text: '' });
+      projects.push(pr); await DB.put(pr); s.close(); cur = pr; Proj.sel = -1; show('proj');
     };
   },
 };
@@ -1285,13 +1295,14 @@ $('#file-import').onchange = async e => {
     saveCustom();
     delete o.app; delete o.customDefs;
     const pr = migrate(o); pr.id = uid(); pr.updated = Date.now(); pr.vk = null;
+    (pr.lessons || []).forEach(l => { l.id = uid(); l.vk = null; });
     projects.push(pr); await DB.put(pr); List.render(); toast('Importiert: ' + pr.name);
   } catch (err) { toast('Import fehlgeschlagen: ' + err.message, 4000); }
 };
 async function exportProject(pr) {
   // benutzte eigene Zeichen mitnehmen
   const ids = new Set();
-  for (const p of pr.patterns) for (const d of Object.values(p.cab)) if (d && d.custom) ids.add(d.custom);
+  for (const p of [pr, ...(pr.lessons || [])].flatMap(x => x.patterns)) for (const d of Object.values(p.cab)) if (d && d.custom) ids.add(d.custom);
   const data = JSON.stringify({ app: 'reihenweise', ...pr, customDefs: CUSTOM.filter(d => ids.has(d.id)) });
   const name = (pr.name.replace(/[^\wäöüÄÖÜß-]+/g, '_') || 'projekt') + '.json';
   const file = new File([data], name, { type: 'application/json' });
@@ -1306,13 +1317,18 @@ async function exportProject(pr) {
 const Proj = {
   render() {
     const pr = cur;
+    const les = Lek.isLesson(pr), swe = !les && Lek.isSweater(pr);
     $('#proj-title').textContent = pr.name;
+    $('#proj-home').textContent = les ? '‹ ' + (rootOf(pr).name || 'Projekt') : '‹ Projekte';
+    $('#btn-ptoknit').textContent = les || Lek.starts(pr) ? 'Starten' : 'Stricken';
     invalidateMasks(pr);
     const lay = knitLayout(pr, 2), row1 = rowStitchCols(lay, 0).length;
     const body = $('#proj-body');
-    body.innerHTML = `
+    const empty = !pr.patterns.length && !pr.layout.length;
+    body.innerHTML = (les ? Lek.lessonHtml(pr) : swe ? Lek.rootHtml(pr) : '') + (swe && empty ? '' : les && empty ? `
+      <div class="sec"><h3>Strickschrift</h3><div class="row-btns"><button class="btn primary" id="pj-new">+ Neu zeichnen</button><button class="btn" id="pj-lib">+ Aus „Meine Muster“</button></div></div>` : `
       <div class="sec">
-        <h3>Anordnung</h3>
+        <h3>${les ? 'Strickschrift' : 'Anordnung'}</h3>
         <p class="hint">So liegen die Muster beim Stricken nebeneinander – von links nach rechts. Jedes Muster wiederholt sich mit seiner eigenen Höhe nach oben.</p>
         ${pr.layout.length ? `<div class="lay-prev"><canvas></canvas></div>
         <div class="off-ctl" id="off-ctl"></div>` : ''}
@@ -1328,7 +1344,7 @@ const Proj = {
             <button class="btn ghost icon" data-l="del" title="Entfernen">✕</button></div>`;
         }).join('') || '<p class="hint">Noch leer – lege unten ein Muster an.</p>'}</div>
         <div class="row-btns"><button class="btn" id="pj-ins">+ Muster einsetzen</button><button class="btn" id="pj-plain">+ Maschen</button></div>
-        ${pr.layout.length ? `<p class="hint" style="margin-top:10px">Reihe 1: <b>${row1} Maschen</b> insgesamt.</p>` : ''}
+        ${pr.layout.length ? `<p class="hint" style="margin-top:10px">Reihe 1: <b>${row1} Maschen</b> insgesamt.</p>` : ''}${les ? '<label class="gn-row"><span>Rapport (Maschen, die sich wiederholen)</span><input id="lk-rep" type="number" min="0" max="300" inputmode="numeric" placeholder="–"></label>' : ''}
       </div>
       <div class="sec">
         <h3>Muster in diesem Projekt</h3>
@@ -1339,9 +1355,12 @@ const Proj = {
             <div class="acts"><button class="btn primary" data-m="edit">Bearbeiten</button><button class="btn ghost" data-m="more">⋯</button></div>
           </div>`).join('')}</div>
         <div class="row-btns"><button class="btn primary" id="pj-lib">+ Aus „Meine Muster“</button><button class="btn" id="pj-new">+ Neues Muster</button></div>
-      </div>`;
+      </div>${les || swe ? '' : `<div class="sec"><h3>Lektionen</h3><p class="hint">Schreib deine Anleitung in eigenen Schritten dazu.</p><div class="row-btns"><button class="btn" id="lk-first">+ Lektion</button></div></div>`}`);
+    const on = (id, fn) => { const x = body.querySelector(id); if (x) x.onclick = fn; };
+    if (les) Lek.bindLesson(body, pr); else if (swe) Lek.bindRoot(body, pr);
+    on('#lk-first', () => Lek.add(pr));
     this.drawPreview();
-    body.querySelectorAll('.lay-item').forEach(el => {
+    body.querySelectorAll('.lay-item:not(.lk-item)').forEach(el => {
       const i = +el.dataset.i;
       el.querySelectorAll('[data-l]').forEach(b => b.onclick = () => this.layoutAct(i, b.dataset.l));
     });
@@ -1351,13 +1370,13 @@ const Proj = {
       card.querySelector('[data-m=edit]').onclick = () => { curPat = p; show('edit'); };
       card.querySelector('[data-m=more]').onclick = () => this.patMenu(p);
     });
-    body.querySelector('#pj-new').onclick = () => patternDialog('Neues Muster', 'Anlegen & zeichnen', o => {
+    on('#pj-new', () => patternDialog('Neues Muster', 'Anlegen & zeichnen', o => {
       const p = newPattern(o); pr.patterns.push(p); pr.layout.push({ kind: 'pat', pid: p.id }); pr.vk = null;
       saveNow(); curPat = p; show('edit');
-    }, { name: 'A.' + (pr.patterns.length + 1), w: 12, h: 8 });
-    body.querySelector('#pj-ins').onclick = () => this.insertPicker();
-    body.querySelector('#pj-lib').onclick = () => this.fromLibrary();
-    body.querySelector('#pj-plain').onclick = () => plainDialog(null, it => { pr.layout.push(it); pr.vk = null; saveNow(); this.render(); });
+    }, { name: 'A.' + (pr.patterns.length + 1), w: 12, h: 8 }));
+    on('#pj-ins', () => this.insertPicker());
+    on('#pj-lib', () => this.fromLibrary());
+    on('#pj-plain', () => plainDialog(null, it => { pr.layout.push(it); pr.vk = null; saveNow(); this.render(); }));
   },
   /* Übersicht: Muster anklicken/doppelklicken → mit ▲▼ (oder Pfeiltasten) hoch/runter verschieben */
   sel: -1,
@@ -1391,7 +1410,7 @@ const Proj = {
     it.off = d === null ? 0 : clamp((it.off || 0) + d, -500, 500);
     pr.vk = null; invalidateMasks(pr); saveSoon();
     this.drawPreview();
-    const sub = $(`#proj-body .lay-item[data-i="${this.sel}"] small`);
+    const sub = $(`#proj-body .lay-item:not(.lk-item)[data-i="${this.sel}"] small`);
     const p = patById(pr, it.pid);
     if (sub && p) sub.textContent = `${p.w} M · wiederholt alle ${p.rep.to - p.rep.from + 1} Reihen${it.off ? ' · ' + offText(it) : ''}`;
   },
@@ -1475,7 +1494,7 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'ArrowDown') { e.preventDefault(); Proj.shift(-1); }
   else if (e.key === 'Escape') { Proj.sel = -1; Proj.drawPreview(); }
 });
-$('#btn-ptoknit').onclick = () => { if (!cur.layout.length) { toast('Leg zuerst ein Muster an'); return; } show('knit'); };
+$('#btn-ptoknit').onclick = () => { if (Lek.isLesson(cur)) { Lek.start(cur); return; } if (Lek.starts(cur)) { Lek.startRoot(cur); return; } if (!cur.layout.length) { toast('Leg zuerst ein Muster an'); return; } show('knit'); };
 
 /* ---------- Strick-Modus ---------- */
 const knitView = new KnitView($('#knit-wrap'), $('#knit-cv'));
@@ -1486,6 +1505,7 @@ const Knit = {
     this.sel = -1; this.selUI();
     this.eundo = []; this.eredo = []; this.toggleEdit(false);
     $('#knit-main').classList.toggle('left', SET.btnLeft);
+    Lek.strip();
     knitView.resize();
     if (!pr.vk) knitView.fit();
     this.update(); this.box();
@@ -2168,8 +2188,8 @@ function projectSettings() {
   const r = s.root;
   r.querySelector('#s-reset').onclick = async () => {
     s.close();
-    if (!await ask('Zurück auf Reihe 1?', { text: 'Dein Fortschritt geht verloren.', ok: 'Zurücksetzen', danger: true })) return;
-    pr.abs = 0; pr.vk = null; saveNow(); refresh();
+    if (!await ask('Zurück auf Reihe 1?', { text: pr.lessons && pr.lessons.length ? 'Dein Fortschritt in allen Lektionen geht verloren.' : 'Dein Fortschritt geht verloren.', ok: 'Zurücksetzen', danger: true })) return;
+    pr.abs = 0; pr.vk = null; (pr.lessons || []).forEach(l => Object.assign(l, { abs: 0, vk: null, done: false })); saveNow(); refresh();
   };
   r.querySelector('#s-ok').onclick = () => {
     pr.name = r.querySelector('#s-name').value.trim() || pr.name;
@@ -2214,6 +2234,7 @@ function patternSettings() {
 function refresh() {
   if (screenNow === 'knit') Knit.enter();
   if (screenNow === 'proj') Proj.render();
+  if (screenNow === 'les') Lek.renderLes();
   if (screenNow === 'edit') { $('#edit-title').textContent = libEdit ? `Meine Muster › ${curPat.name}` : `${cur.name} › ${curPat.name}`; if (!curPat.ve) editView.fit(); editView.resize(); }
 }
 
@@ -2258,6 +2279,8 @@ function demos() {
   } catch (e) {
     toast('Speicher nicht verfügbar: ' + e.message, 5000);
   }
+  // Garne und Lektionen: ein Fehler hier darf die übrige App nicht stören
+  try { await Lek.recover(); await Garn.load(); await Lek.adopt(); } catch (e) { toast('Garne nicht verfügbar: ' + (e && e.message), 4000); }
   List.render();
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

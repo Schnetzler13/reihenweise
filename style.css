@@ -258,3 +258,25 @@ button { font: inherit; color: inherit; }
 .kedit-rep button.done { background: #e4572e; border-color: #e4572e; color: #fff; font-weight: 600; }
 .kedit-rep span.off { opacity: .45; }
 .kedit-rep input { width: 58px; font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; text-align: center; }
+
+/* ---------- Lektionen und Garne ---------- */
+.lk-text { font: inherit; font-size: 16px; width: 100%; padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; background: #fff; color: var(--ink); line-height: 1.5; resize: vertical; user-select: text; -webkit-user-select: text; }
+.lk-lbl { display: block; color: var(--mute); font-size: 14px; margin-bottom: 10px; }
+.lk-read { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; user-select: text; -webkit-user-select: text; }
+.lk-read.big { font-size: 19px; }
+.lk-empty { color: var(--mute); }
+.lk-item.done .nm { opacity: .55; } .lk-item.done .num { color: #1e8449; font-size: 16px; font-weight: 700; }
+.lk-btns { display: flex; gap: 4px; align-items: center; } .lk-item .btn:disabled { opacity: .25; }
+.lk-nav { display: flex; gap: 8px; flex-wrap: wrap; max-width: 760px; } .lk-nav .btn { flex: 1; padding: 12px; } .lk-nav .lk-done { background: #dff2e3; border-color: #9fd0ab; color: #1e6b37; }
+.gz { font: inherit; color: inherit; border: 0; background: none; padding: 0 3px; border-radius: 5px; border-bottom: 1px dotted var(--mute); cursor: pointer; }
+.gz.on { background: #f8dccf; color: #7a2a10; font-weight: 600; border-bottom: 0; } .gz small { font-weight: 400; color: #7a5a4a; }
+.gz-note { background: #fff6e0; border: 1px solid #ecd9a4; border-radius: 10px; padding: 8px 12px; margin: 8px 0; font-size: 14px; }
+.sec h4 { margin: 12px 0 4px; font-size: 14px; color: var(--mute); }
+.gn-row { display: flex; align-items: center; gap: 10px; padding: 5px 0; flex-wrap: wrap; } .gn-row > span { flex: 1; min-width: 150px; }
+.gn-row select, .gn-row input { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: #fff; color: var(--ink); max-width: 100%; } .gn-row input { width: 90px; } .gn-row b { min-width: 70px; color: var(--accent-d); }
+.gn-card p { margin: 4px 0; } .gn-badge { background: var(--sel); color: #fff; border-radius: 8px; padding: 2px 8px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.gn-probe { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; padding: 6px 0; } .sheet .gn-probe label { display: block; padding: 0; } .gn-probe small { display: block; color: var(--mute); } .gn-probe input { font: inherit; width: 76px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: #fff; color: var(--ink); } .gn-probe .wide input { width: 130px; }
+#garn-body { padding-bottom: calc(110px + var(--sab)); }
+.knit-les { background: var(--card); border-bottom: 1px solid var(--line); flex: none; } .lk-strip { font: inherit; color: inherit; border: 0; background: none; width: 100%; text-align: left; padding: 8px 14px; cursor: pointer; }
+.lk-in { max-height: 30vh; overflow: auto; padding: 0 14px 10px; -webkit-overflow-scrolling: touch; } .lk-in .lk-nav { margin-top: 8px; } .lk-in .lk-nav .btn { padding: 8px; }
+@media (max-width: 620px) { .lk-item { flex-wrap: wrap; } .lk-btns { width: 100%; } .lk-btns .btn:not(.icon) { flex: 1; padding: 8px 4px; } #scr-list .bar h1 { font-size: 18px; } #scr-list .bar .btn { padding: 7px 8px; font-size: 14px; } }
