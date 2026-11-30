@@ -57,6 +57,7 @@
     $('#cut-title').textContent = guide ? guide.name : cur ? cur.name : 'Schnitte';
     $('#cut-back').textContent = view ? '‹ Lektionen' : cur || guide ? '‹ Schnitte' : '‹ Projekte';
     if (view) return Piece.render();
+    if (Eigene.active) return Eigene.render();
     if (guide) return renderGuide();
     if (cur) return renderCut();
     body().innerHTML = `<div class="ct-tabs">${[['cut', 'Meine Pullis'], ['guide', 'Anleitungen'], ['fig', 'Figuren'], ['garn', 'Garne']].map(([k, n]) => `<button data-t="${k}" class="${tab === k ? 'on' : ''}">${n}</button>`).join('')}</div><div id="ct-in"></div>`;
@@ -65,6 +66,7 @@
   }
   function renderCuts(el) {
     el.innerHTML = `<div class="ct-start">
+        <button data-n="blank" class="first"><b>✍️ Selbst schreiben & zeichnen</b><small>leeres Blatt, eigene Lektionen, nichts angeben</small></button>
         <button data-n="fast"><b>👀 Sofort ansehen</b><small>Beispielgröße und Beispielgarn, nichts ausfüllen</small></button>
         <button data-n="draw"><b>📐 Aus einer Schnittzeichnung</b><small>Zahlen aus einer Anleitung eintragen</small></button>
         <button data-n="own"><b>📏 Nach meinen Maßen</b><small>mit eigener Figur und eigenem Garn</small></button>
@@ -73,10 +75,18 @@
         <p class="hint">Europäische Schulter · ${c.base ? 'aus Schnittzeichnung' : f ? (f.sample ? 'Beispielgröße ' : '') + esc(f.name) : 'keine Figur'}<br>${g ? esc(g.label) : 'kein Garn'}${p.ok ? `<br><b>${p.n.N} Maschen</b> Körper, ${p.n.Na} je Ärmel` : ''}</p>
         <div class="row-btns"><button class="btn primary" data-a="open">Öffnen</button><button class="btn" data-a="dup">Duplizieren</button><button class="btn ghost" data-a="more">⋯</button></div></div>`; }).join('') || '<p class="hint">Noch kein Schnitt.</p>'}</div>
       <p class="hint">Alle Pullis: europäische Schulter. Raglan (von oben oder unten, in Runden) kommt als nächster Schnitt.</p>`;
-    el.querySelectorAll('[data-n]').forEach(b => b.onclick = () => ({ fast: quick, draw: () => schemaDialog(null), own: () => cutDialog(null), guide: () => guideDialog(null) })[b.dataset.n]());
+    el.querySelectorAll('[data-n]').forEach(b => b.onclick = () => ({ blank: ownNew, fast: quick, draw: () => schemaDialog(null), own: () => cutDialog(null), guide: () => guideDialog(null) })[b.dataset.n]());
     el.querySelectorAll('[data-id]').forEach(card => { const c = S.data.cut.find(x => x.id === card.dataset.id); card.querySelectorAll('[data-a]').forEach(b => b.onclick = () => cutAct(c, b.dataset.a)); });
   }
   const NEW = () => ({ id: uid(), type: 'eu', style: 'drop', ease: 10, easeArm: 8, over: {}, fit: { body: null, sleeve: null }, color: '#d9a58c', row: {}, done: {}, asm: {}, base: null });
+  // Eigene Anleitung auf leerem Blatt; gerechnete Lektionen lassen sich als Vorlage übernehmen
+  async function ownOpen(g) { view = null; guide = null; cur = null; tab = 'guide'; Eigene.open(g); }
+  async function ownNew() { ownOpen(await S.add('guide', EigeneCore.newGuide('Meine Anleitung'))); }
+  async function ownFrom(c, p) {
+    const g = EigeneCore.newGuide(c.name + ' (selbst geschrieben)'), plain = t => { const d = document.createElement('div'); d.innerHTML = t; return d.textContent.trim(); };
+    g.lessons = lessons(p).map((l, i) => Object.assign(EigeneCore.newLesson(i + 1), { t: l.t, text: l.x.map(plain).join('\n'), pic: 'part', part: l.k === 'sleeve' ? 'sleeveL' : l.k, rows: l.views[0] ? rowsOf(p, l.views[0]).rows.length : 0 }));
+    ownOpen(await S.add('guide', g)); toast('Kopie angelegt. Der gerechnete Schnitt bleibt unverändert.', 3000);
+  }
   async function quick() { cur = await S.add('cut', Object.assign(NEW(), { name: 'Pulli zum Ansehen', figId: 'size:M', probeId: (probes()[0] || DEMO[0]).id })); ctab = 'design'; render(); }
   // Schnittzeichnung übernehmen: je Maß eine Zahl oder die ganze Größenliste („51-54-58…“)
   const SF = [['half', 'Halbe Weite unten/Brust', '51-54-58-62-67-73-79', 'Breite des Pullis, flach gemessen'], ['crossW', 'Schulterbreite', '48-48-51', 'oben von Armnaht zu Armnaht'], ['neckW', 'Halsausschnitt', '16-16-16', 'Breite der Halsöffnung'], ['armDepth', 'Armausschnitt', '21-22-23', 'Schulter bis Achsel'], ['length', 'Gesamtlänge', '62-64-66', 'ganz oben bis ganz unten'], ['ribBody', 'Bündchen unten', '4-4-4', ''], ['sleeve', 'Ärmellänge', '58-59-58', 'von der Schulter bis zum Ende'], ['cuff', 'Ärmelbreite unten', '16-17-18', 'flach gemessen'], ['ribSleeve', 'Bündchen Ärmel', '4-4-4', ''], ['upper', 'Ärmelbreite oben', 'freilassen', 'flach; wird sonst geschätzt'], ['drop', 'Schulterneigung', 'freilassen', 'wird sonst geschätzt'], ['frontNeck', 'Ausschnitt vorne tief', 'freilassen', 'sonst 8 cm']];
@@ -274,7 +284,8 @@
   const rowsOf = (p, v) => p.pieces[v.startsWith('sleeve') ? 'sleeve' : v];
   function renderLekt(el, p) {
     const c = cur, g = probe(c.probeId);
-    el.innerHTML = `${p.warn.map(w => `<div class="ct-note">⚠ ${esc(w)}</div>`).join('')}<div class="ct-note">Garn: <b>${esc(g.label)}</b>. Die Zahlen sind gerechnet und noch nicht nachgestrickt. Bitte vor dem Anschlagen mit einer Anleitung vergleichen, die dir gut sitzt.</div>` + lessons(p).map((l, i) => `<div class="sec ct-les ${c.done[l.k] ? 'done' : ''}" data-k="${l.k}"><div class="ct-side">${SB.mini(values(c), { hi: l.k, frac: c.done[l.k] ? 1 : fracOf(p, c, l), done: c.done })}</div><div class="ct-lin"><h3><span class="ct-no">${c.done[l.k] ? '✓' : i + 1}</span> ${l.t}</h3><ol>${l.x.map(t => `<li>${t}</li>`).join('')}</ol><div class="row-btns">${l.views.map(v => `<button class="btn primary" data-v="${v}">${l.views.length > 1 ? VN[v] : 'Reihe für Reihe'} (${Math.min(c.row[v] || 0, rowsOf(p, v).rows.length)}/${rowsOf(p, v).rows.length})</button>`).join('')}<button class="btn" data-d>${c.done[l.k] ? 'Wieder öffnen' : 'Lektion fertig'}</button></div></div></div>`).join('');
+    el.innerHTML = `${p.warn.map(w => `<div class="ct-note">⚠ ${esc(w)}</div>`).join('')}<div class="ct-note">Garn: <b>${esc(g.label)}</b>. Die Zahlen sind gerechnet und noch nicht nachgestrickt. Bitte vor dem Anschlagen mit einer Anleitung vergleichen, die dir gut sitzt.</div><div class="row-btns" style="margin-bottom:12px"><button class="btn" id="lk-own">✍️ Als eigene Anleitung kopieren und umschreiben</button></div>` + lessons(p).map((l, i) => `<div class="sec ct-les ${c.done[l.k] ? 'done' : ''}" data-k="${l.k}"><div class="ct-side">${SB.mini(values(c), { hi: l.k, frac: c.done[l.k] ? 1 : fracOf(p, c, l), done: c.done })}</div><div class="ct-lin"><h3><span class="ct-no">${c.done[l.k] ? '✓' : i + 1}</span> ${l.t}</h3><ol>${l.x.map(t => `<li>${t}</li>`).join('')}</ol><div class="row-btns">${l.views.map(v => `<button class="btn primary" data-v="${v}">${l.views.length > 1 ? VN[v] : 'Reihe für Reihe'} (${Math.min(c.row[v] || 0, rowsOf(p, v).rows.length)}/${rowsOf(p, v).rows.length})</button>`).join('')}<button class="btn" data-d>${c.done[l.k] ? 'Wieder öffnen' : 'Lektion fertig'}</button></div></div></div>`).join('');
+    el.querySelector('#lk-own').onclick = () => ownFrom(c, p);
     el.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { view = b.dataset.v; render(); });
     el.querySelectorAll('[data-d]').forEach(b => b.onclick = async () => { const k = b.closest('[data-k]').dataset.k; if (c.done[k]) delete c.done[k]; else c.done[k] = true; await S.put('cut', c); render(); });
   }
@@ -414,9 +425,16 @@
   const work = g => g.steps.map((s, i) => [s, i]).filter(([s]) => s.part !== 'info').map(([, i]) => i);
   const show2 = (g, t) => AL.pick(t, g.sizes.length, g.si).map(x => x.all ? `<b class="ct-num" title="${esc(x.all)}">${esc(x.t)}</b>` : esc(x.t)).join('');
   function renderGuides(el) {
-    el.innerHTML = `<div class="ct-note">Füge den Text einer Anleitung ein, die du schon hast. Er bleibt nur auf diesem Gerät. Die App zeigt dir dann Schritt für Schritt, wo am Pulli du bist, und nur die Zahlen deiner Größe.</div>
-      <div class="ct-grid">${S.data.guide.map(g => { const w = work(g), n = w.filter(i => g.done[i]).length; return `<div class="sec ct-card" data-id="${g.id}">${SB.draw(gval(g), {})}<h3>${esc(g.name)}</h3><p class="hint">${g.sizes.length ? `Größe ${esc(g.sizes[g.si])} · ` : ''}${n} von ${w.length} Schritten</p><div class="row-btns"><button class="btn primary" data-a="open">Öffnen</button><button class="btn ghost" data-a="more">⋯</button></div></div>`; }).join('') || '<p class="hint">Noch keine Anleitung.</p>'}</div><div class="row-btns"><button class="btn primary" id="gd-new">+ Anleitung einfügen</button></div>`;
-    el.querySelector('#gd-new').onclick = () => guideDialog(null);
+    const mine = S.data.guide.filter(g => g.own), rest = S.data.guide.filter(g => !g.own);
+    el.innerHTML = `<div class="sec"><h3>Selbst geschrieben</h3><div class="ct-grid">${mine.map(g => `<div class="sec ct-card" data-own="${g.id}">${Eigene.thumb(g)}<h3>${esc(g.name)}</h3><p class="hint">${g.lessons.length} Lektion${g.lessons.length === 1 ? '' : 'en'}, ${g.lessons.filter(EigeneCore.lessonDone).length} fertig</p><div class="row-btns"><button class="btn primary" data-a="open">Öffnen</button><button class="btn ghost" data-a="dup" title="Duplizieren">⧉</button><button class="btn ghost" data-a="del" title="Löschen">✕</button></div></div>`).join('') || '<p class="hint">Noch nichts. Du brauchst dafür keine Maße und kein Garn.</p>'}</div><div class="row-btns"><button class="btn primary" id="ow-new">✍️ Neue eigene Anleitung</button></div></div><div class="ct-note">Füge den Text einer Anleitung ein, die du schon hast. Er bleibt nur auf diesem Gerät. Die App zeigt dir dann Schritt für Schritt, wo am Pulli du bist, und nur die Zahlen deiner Größe.</div>
+      <div class="ct-grid">${rest.map(g => { const w = work(g), n = w.filter(i => g.done[i]).length; return `<div class="sec ct-card" data-id="${g.id}">${SB.draw(gval(g), {})}<h3>${esc(g.name)}</h3><p class="hint">${g.sizes.length ? `Größe ${esc(g.sizes[g.si])} · ` : ''}${n} von ${w.length} Schritten</p><div class="row-btns"><button class="btn primary" data-a="open">Öffnen</button><button class="btn ghost" data-a="more">⋯</button></div></div>`; }).join('') || '<p class="hint">Noch keine Anleitung.</p>'}</div><div class="row-btns"><button class="btn primary" id="gd-new">+ Anleitung einfügen</button></div>`;
+    el.querySelector('#gd-new').onclick = () => guideDialog(null); el.querySelector('#ow-new').onclick = ownNew;
+    el.querySelectorAll('[data-own]').forEach(x => { const g = S.data.guide.find(y => y.id === x.dataset.own); x.querySelectorAll('[data-a]').forEach(b => b.onclick = async () => {
+      if (b.dataset.a === 'open') { ownOpen(g); return; }
+      if (b.dataset.a === 'dup') { const n = copy(g); n.id = uid(); n.name += ' (Kopie)'; n.pos = 0; n.lessons.forEach(l => { l.id = EigeneCore.uid(); l.cnt = 0; l.ok = {}; }); await S.add('guide', n); }
+      else if (await ask(`„${g.name}“ löschen?`, { text: 'Alle Lektionen und Zeichnungen darin sind danach weg.', ok: 'Löschen', danger: true })) await S.del('guide', g);
+      render();
+    }); });
     el.querySelectorAll('[data-id]').forEach(x => { const g = S.data.guide.find(y => y.id === x.dataset.id); x.querySelector('[data-a=open]').onclick = () => { guide = g; render(); }; x.querySelector('[data-a=more]').onclick = () => guideMenu(g); });
   }
   function guideMenu(g) {
@@ -475,13 +493,14 @@
 
   /* ---------- Einstieg ---------- */
   async function enter() {
-    try { if (!S.db) { await S.open(); await S.load(); } render(); }
+    try { if (!S.db) { await S.open(); await S.load(); await Eigene.recover(); } render(); }
     catch (e) { body().innerHTML = `<div class="ct-err">Speicher nicht verfügbar: ${esc(e && e.message)}</div>`; }
   }
-  $('#cut-back').onclick = () => { Wake.off(); if (view) { view = null; render(); } else if (guide) { guide = null; tab = 'guide'; render(); } else if (cur) { cur = null; tryFig = null; tab = 'cut'; render(); } else show('list'); };
+  Eigene.init(S);
+  $('#cut-back').onclick = async () => { if (Eigene.active) { if (!await Eigene.back()) { Wake.off(); tab = 'guide'; render(); } return; } Wake.off(); if (view) { view = null; render(); } else if (guide) { guide = null; tab = 'guide'; render(); } else if (cur) { cur = null; tryFig = null; tab = 'cut'; render(); } else show('list'); };
   $('#btn-cut').onclick = () => { show('cut'); enter(); };
   window.addEventListener('resize', () => { if (screenNow === 'cut' && view && $('#pc-cv')) Piece.draw(); });
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && screenNow === 'cut' && (view || guide)) Wake.on(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && screenNow === 'cut' && (view || guide || Eigene.playing)) Wake.on(); });
   document.addEventListener('keydown', e => { if (screenNow !== 'cut' || !view || document.querySelector('.sheet-bg')) return; if (e.key === 'ArrowUp') { e.preventDefault(); Piece.go(1); } if (e.key === 'ArrowDown') { e.preventDefault(); Piece.go(-1); } });
   window.Schnitt = { S, planOf, seamOk, symAt, usable, lessons, get cur() { return cur; }, get guide() { return guide; }, get view() { return view; }, nav(c, t, v) { guide = null; cur = c; ctab = t || 'design'; view = v || null; render(); } };
 })();
