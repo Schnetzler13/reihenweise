@@ -1,6 +1,6 @@
 // Netzwerk zuerst (immer neueste Version), offline aus dem Cache.
-const CACHE = 'reihenweise-v17';
-const ASSETS = ['./', 'index.html', 'style.css', 'app.js', 'garn-core.js', 'garn.js', 'lektion.js', 'manifest.webmanifest',
+const CACHE = 'reihenweise-v18';
+const ASSETS = ['./', 'index.html', 'style.css', 'app.js', 'garn-core.js', 'form-core.js', 'form.js', 'garn.js', 'lektion.js', 'manifest.webmanifest',
   'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {

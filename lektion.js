@@ -70,7 +70,7 @@ const Lek = {
     const { a, b } = this.yarns(root), rep = this.rep(l), out = [];
     if (this.hasChart(l)) {
       invalidateMasks(l);
-      const n = rowStitchCols(knitLayout(l, 2), 0).length;
+      const lay = knitLayout(l, 2), n = rowStitchCols(lay, lay.shape.rows).length;
       if (rep > 1 && n <= rep) out.push(`Die Strickschrift bleibt gleich. Maschenzahlen ab ${rep} sind auf ganze Rapporte (${rep} M) gerundet.`);
       else out.push(`Die Strickschrift bleibt gleich (${n} M). Mit „${esc(b.name)}“ brauchst du <b>${GarnCore.num(n, 'M', a, b, rep)} Maschen</b> statt ${n}.`);
     }
@@ -85,7 +85,7 @@ const Lek = {
     return `<div class="sec"><h3>Text</h3><textarea class="lk-text" id="lk-ptext" rows="3" placeholder="Beschreibe deinen Pulli (freiwillig)">${esc(pr.text || '')}</textarea></div>
       <div class="sec"><h3>Lektionen</h3>
         <div class="lay-list">${pr.lessons.map((l, i) => `<div class="lay-item lk-item${l.done ? ' done' : ''}" data-i="${i}"><span class="num">${l.done ? '✓' : i + 1}</span>
-          <span class="nm"><b>${esc(l.name)}</b><small>${[(l.text || '').trim() ? 'Text' : '', this.hasChart(l) ? 'Strickschrift' : '', l.abs ? `Reihe ${l.abs + 1}` : ''].filter(Boolean).join(' · ') || 'noch leer'}</small></span>
+          <span class="nm"><b>${esc(l.name)}</b><small>${[(l.text || '').trim() ? 'Text' : '', this.hasChart(l) ? 'Strickschrift' : '', this.hasChart(l) && l.abs > startAbs(l) ? `Reihe ${rowNo(l, l.abs) || 1}` : ''].filter(Boolean).join(' · ') || 'noch leer'}</small></span>
           <span class="lk-btns"><button class="btn ghost icon" data-a="up" title="Nach oben" ${i ? '' : 'disabled'}>▲</button>
           <button class="btn ghost icon" data-a="down" title="Nach unten" ${i < n - 1 ? '' : 'disabled'}>▼</button>
           <button class="btn" data-a="edit">Bearbeiten</button><button class="btn primary" data-a="start">Starten</button>
@@ -128,7 +128,7 @@ const Lek = {
     s.root.querySelectorAll('[data-m]').forEach(b => b.onclick = async () => {
       s.close(); const m = b.dataset.m, i = pr.lessons.indexOf(l);
       if (m === 'done') l.done = !l.done;
-      if (m === 'dup') pr.lessons.splice(i + 1, 0, Object.assign(JSON.parse(JSON.stringify(l)), { id: uid(), name: l.name + ' (Kopie)', abs: 0, vk: null, done: false }));
+      if (m === 'dup') pr.lessons.splice(i + 1, 0, Object.assign(JSON.parse(JSON.stringify(l)), { id: uid(), name: l.name + ' (Kopie)', done: false })), toStart(pr.lessons[i + 1]);
       if (m === 'del') { if (!await ask(`Lektion „${l.name}“ löschen?`, { text: 'Text und Strickschrift dieser Lektion sind danach weg.', ok: 'Löschen', danger: true })) return; pr.lessons = pr.lessons.filter(x => x !== l); }
       saveNow(); Proj.render();
     });
@@ -183,7 +183,8 @@ const Lek = {
     if (!this.isLesson(l)) { el.hidden = true; el.innerHTML = ''; return; }
     const { root, i, html } = this.nav(l), open = l.open !== false;
     el.hidden = false;
-    el.innerHTML = `<button class="lk-strip" data-t>${open ? '▾' : '▸'} <b>${i + 1}. ${esc(l.name)}</b></button>${open ? `<div class="lk-in">${(l.text || '').trim() ? `<div class="lk-read">${this.html(l, root, true)}</div>` : ''}${this.notes(l, root)}${html}</div>` : ''}`;
+    el.innerHTML = `<button class="lk-strip" data-t>${open ? '▾' : '▸'} <b>${i + 1}. ${esc(l.name)}</b></button>${open ? `<div class="lk-in">${(l.text || '').trim() ? `<div class="lk-read">${this.html(l, root, true)}</div>` : ''}${this.notes(l, root)}${FormUI.stripHtml(l)}${html}</div>` : ''}`;
+    FormUI.bindStrip(el, l);
     el.querySelector('[data-t]').onclick = () => { l.open = !open; saveSoon(); this.strip(); };
     const top = () => { const x = el.querySelector('.lk-in'); return x ? x.scrollTop : 0; };
     this.bind(el, l, () => { const t = top(); this.strip(); const x = el.querySelector('.lk-in'); if (x) x.scrollTop = t; });
