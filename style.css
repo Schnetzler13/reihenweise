@@ -291,7 +291,8 @@ button { font: inherit; color: inherit; }
 .fm summary { cursor: pointer; font-size: 18px; font-weight: 700; }
 .fm-row { display: flex; gap: 6px 8px; flex-wrap: wrap; align-items: center; padding: 4px 0; }
 .fm-row input, .fm-row select { font: inherit; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: #fff; color: var(--ink); max-width: 100%; }
-.fm-row input[type=number] { width: 72px; } .fm-row input.t { flex: 1; min-width: 150px; } .fm-row label { display: inline-flex; gap: 6px; align-items: center; }
+.fm-row input[type=number] { width: 72px; } .fm-row input.t { flex: 1; min-width: 150px; } .fm-row label { display: inline-flex; gap: 6px; align-items: center; max-width: 100%; } .fm-row label > select { min-width: 0; flex: 0 1 auto; }
 .fm-err { color: #a32d2d; margin: 6px 0; } .fm-ok { color: #1e6b37; margin: 6px 0; } .fm-warn { color: #7a5a10; margin: 6px 0; font-size: 14px; }
 .fm-chk { display: flex; gap: 8px; align-items: center; padding: 4px 0; } .fm-chk input { width: 20px; height: 20px; }
 .fm-strip { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; align-items: center; font-size: 14px; } .fm-strip .btn { padding: 7px 10px; font-size: 14px; }
+.bs-list { display: flex; flex-direction: column; gap: 6px; } .bs-row { display: flex; gap: 6px; align-items: stretch; } .bs-row .btn:first-child { flex: 1; text-align: left; } .bs-row b, .bs-row small { display: block; } .bs-row small { color: var(--mute); font-weight: 400; }

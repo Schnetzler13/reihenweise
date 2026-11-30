@@ -118,7 +118,7 @@ const Lek = {
     });
   },
   add(pr) { if (!Array.isArray(pr.lessons)) pr.lessons = []; const l = this.make(pr, `Lektion ${pr.lessons.length + 1}`); pr.lessons.push(l); saveNow(); this.edit(l, true); },
-  edit(l, fresh) { saveNow(); cur = l; Proj.sel = -1; show('proj'); if (fresh) { const n = $('#lk-name'); n.focus(); n.select(); } },
+  edit(l, fresh) { saveNow(); cur = l; Weiter.sync(l); Proj.sel = -1; show('proj'); if (fresh) { const n = $('#lk-name'); n.focus(); n.select(); } },
   menu(pr, l) {
     const s = sheet(`<h3>${esc(l.name)}</h3><div class="menu-list">
       <button class="btn" data-m="done">${l.done ? 'Wieder als offen markieren' : 'Als fertig markieren'}</button>
@@ -137,10 +137,11 @@ const Lek = {
   /* ---------- Lektion bearbeiten ---------- */
   lessonHtml(l) {
     return `<div class="sec"><label class="lk-lbl">Name<input class="lk-text" id="lk-name" type="text" value="${esc(l.name)}"></label>
-      <label class="lk-lbl">Text<textarea class="lk-text" id="lk-text" rows="8" placeholder="Was wird in dieser Lektion gestrickt?">${esc(l.text || '')}</textarea></label><div id="lk-prev"></div></div>`;
+      <label class="lk-lbl">Text<textarea class="lk-text" id="lk-text" rows="8" placeholder="Was wird in dieser Lektion gestrickt?">${esc(l.text || '')}</textarea></label><div id="lk-prev"></div></div>${Weiter.html(l)}`;
   },
   bindLesson(body, l) {
     const root = rootOf(l), q = s => body.querySelector(s), prev = q('#lk-prev');
+    Weiter.bind(body, l);
     const draw = () => {
       prev.innerHTML = this.active(root) && (l.text || this.hasChart(l)) ? `<h4>Umgerechnet auf ${esc(this.yarns(root).b.name)}</h4><div class="lk-read">${this.html(l, root, true)}</div>${this.notes(l, root)}<p class="hint">Zahl antippen: umrechnen ja oder nein.</p>` : '';
       this.bind(prev, l, draw);
@@ -154,7 +155,7 @@ const Lek = {
 
   /* ---------- Lektion stricken ---------- */
   start(l) {
-    saveNow(); cur = l;
+    saveNow(); cur = l; Weiter.sync(l);
     if (this.hasChart(l)) show('knit'); else show('les');
   },
   startRoot(pr) { const l = pr.lessons.find(x => !x.done) || pr.lessons[0]; if (l) this.start(l); else { cur = pr; toast('Leg zuerst eine Lektion an'); show('proj'); } },

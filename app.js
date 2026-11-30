@@ -236,17 +236,19 @@ function projectTotal(pr) {
   for (const it of pr.layout) {
     if (it.kind !== 'pat') continue;
     const p = patById(pr, it.pid); if (!p) continue;
-    T = Math.max(T, totalRows(p) + Math.max(0, it.off || 0));
+    T = Math.max(T, totalRows(p) + (pr.cont && pr.cont.base ? offOf(pr, it) : Math.max(0, it.off || 0)));
   }
   return T || Infinity;
 }
+// Startversatz eines Musters; beim Weiterstricken einer Lektion läuft die Musterreihe weiter
+const offOf = (pr, it) => (it.kind === 'pat' ? it.off || 0 : 0) - ((pr.cont && pr.cont.base) || 0);
 // Hin-/Rückreihe gehört zum Projekt (absolute Reihe), im Editor zur Musterreihe
 const wsOfAbs = (pr, i) => !!pr && FormCore.isWS(pr.pre, pr.firstWS, pr.round, i);
 // Reihen vor dem Muster haben negative Nummern (pr.abs < 0); das Muster selbst beginnt immer bei 0
 const startAbs = pr => FormCore.start(pr.pre);
 const rowNo = (pr, i) => FormCore.rowNo(pr.pre, i);
 const gaugeR = pr => { const y = Lek.yarns(rootOf(pr)), g = y.b || y.a; return g ? g.r : 0; };
-const stopOf = pr => FormCore.stop(pr.stop, pr.pre, pr.firstWS, pr.round, gaugeR(pr));
+const stopOf = pr => FormCore.stop(pr.stop && pr.stop.from === 'cont' ? { ...pr.stop, k: pr.cont ? pr.cont.k : null } : pr.stop, pr.pre, pr.firstWS, pr.round, gaugeR(pr));
 // Zeichen einer Vorreihe an Spalte b (Ansicht von der schönen Seite)
 const preSym = (pr, row, b) => (row.s && row.s[b]) || (row.how ? (row.k === 'R' && !pr.round ? SYM[row.how].ws : row.how) : '');
 const isWS = pr => wsOfAbs(pr, pr.abs);
@@ -336,13 +338,13 @@ const maskCache = new WeakMap();
 function itemMask(pr, it, p, n) {
   let m = maskCache.get(it);
   if (!m || m.n < n || m.p !== p) {
-    const N = Math.max(n, m && m.p === p ? m.n * 2 : 0, 64), off = it.kind === 'pat' ? (it.off || 0) : 0;
+    const N = Math.max(n, m && m.p === p ? m.n * 2 : 0, 64), off = offOf(pr, it);
     m = edgeMaskSeq(p, N, i => rowAtOff(p, i, off).r, i => wsOfAbs(pr, i), itemEdits(pr, it));
     m.n = N; m.p = p; maskCache.set(it, m);
   }
   return m;
 }
-const invalidateMasks = pr => pr && pr.layout.forEach(it => maskCache.delete(it));
+const invalidateMasks = pr => { if (pr) { growCache.delete(pr); pr.layout.forEach(it => maskCache.delete(it)); } };
 const masked = (m, p, i, c) => c < m.L[i] || c >= p.w - m.R[i];
 function stitchCount(p, m, i, r = i) {
   let n = 0;
@@ -366,27 +368,76 @@ function plainPat(it) {
   return p;
 }
 
+/* Neue Maschen der Form: Braucht die Form mehr Maschen als die Strickschrift hat, wird sie außen breiter.
+   form.grow = { pid, n }: in diesem Muster (wiederholt alle n Maschen) oder '*k' / '*p' = rechts / links.
+   Die zusätzlichen Spalten sind ein eigenes Stück neben dem Muster, das Muster selbst bleibt unverändert. */
+const growCache = new WeakMap();
+const canGrow = p => !!p && !Object.keys(p.ins || {}).length && p.sym.every(r => r.every(s => s !== 'cable' && s !== 'cov' && s !== 'ns' && !DELTA[s]));
+// Wo kommen die neuen Spalten hin? L/R = Index in items, vor bzw. nach dem sie eingefügt werden
+function growPos(pr, items) {
+  const f = pr.form, g = f && f.on && f.grow; if (!g || !g.pid) return {};
+  const edge = f.edgeSym === '' ? 0 : Math.max(0, Math.round(+f.edge) || 0), n = items.length, star = g.pid[0] === '*';
+  if (!star && !canGrow(patById(pr, g.pid))) return {};
+  const hit = k => items[k].it.kind === 'pat' && items[k].it.pid === g.pid, o = {};
+  for (let k = 0, w = 0; k < n && w <= edge; w += items[k++].p.w) if (star) o.L = k; else if (hit(k)) { o.L = k; break; }
+  for (let k = n - 1, w = 0; k >= 0 && w <= edge; w += items[k--].p.w) if (star) o.R = k; else if (hit(k)) { o.R = k; break; }
+  return o;
+}
+function growItem(pr, side, e, at) {
+  const g = pr.form.grow, star = g.pid[0] === '*', src = star ? null : patById(pr, g.pid);
+  const key = [side, e, g.pid, g.n, src ? src.w + 'x' + src.h : ''].join('|');
+  let c = growCache.get(pr); if (!c) growCache.set(pr, c = {});
+  if (!c[side] || c[side].key !== key || c[side].src !== src) {
+    const s = g.pid === '*p' ? 'p' : 'k', w = src ? src.w : 1, h = src ? src.h : 1, n = src ? g.n || FormCore.period(src) : 1;
+    const row = a => Array.from({ length: h }, (_, r) => Array.from({ length: e }, (_, j) => a(r, FormCore.growCol(w, n, side === 'L' ? j - e : w + j))));
+    const p = src ? { ...src, w: e, sym: row((r, x) => src.sym[r][x]), col: row((r, x) => src.col[r][x]), cab: {}, ins: {}, img: null }
+      : { id: 'plain:*' + s, name: s === 'p' ? 'links' : 'rechts', plain: true, w: e, h: 1, sym: [Array(e).fill(s)], col: [Array(e).fill(-1)], cab: {}, ins: {}, palette: [], rep: { from: 1, to: 1, times: 0 } };
+    c[side] = { key, src, p, it: { kind: src ? 'pat' : 'plain', id: 'grow:' + side, pid: g.pid, n: e, s, off: 0 } };
+  }
+  const o = c[side]; o.it.off = src ? at.it.off || 0 : 0;
+  return { it: o.it, idx: at.idx, p: o.p, ext: side, plain: !src };
+}
+// Anordnung samt der Spalten, die durch die Form dazukommen
+function layItems(pr) {
+  let items = [];
+  pr.layout.forEach((it, idx) => {
+    if (!it.id) it.id = uid();
+    const plain = it.kind === 'plain', p = plain ? plainPat(it) : patById(pr, it.pid);
+    if (p) items.push({ it, idx, p, plain });
+  });
+  const pos = growPos(pr, items), shape = FormCore.shape(pr.form, items.reduce((a, s) => a + s.p.w, 0), { L: pos.L !== undefined, R: pos.R !== undefined });
+  if (shape.on) {
+    // Einzeländerungen in den neuen Spalten bleiben an ihrer Masche, wenn links mehr oder weniger dazukommt
+    const e = pr.edits && pr.edits['grow:L'], d = e ? shape.eL - (pr.form.eL || 0) : 0;
+    if (d) for (const k of ['s', 'y']) e[k] = Object.fromEntries(Object.entries(e[k] || {}).map(([a, v]) => { const [r, c] = a.split(',').map(Number); return [r + ',' + (c + d), v]; }));
+    if (shape.eL || pr.form.eL) pr.form.eL = shape.eL;
+  }
+  if (shape.eL || shape.eR) {
+    const L = shape.eL ? growItem(pr, 'L', shape.eL, items[pos.L]) : null, R = shape.eR ? growItem(pr, 'R', shape.eR, items[pos.R]) : null;
+    items = items.flatMap((s, k) => [...(L && k === pos.L ? [L] : []), s, ...(R && k === pos.R ? [R] : [])]);
+  }
+  return { items, shape };
+}
+
 /* Anordnung im Strick-Modus: Muster und Zwischenmaschen nebeneinander (globale Spalten).
    Jedes Element bekommt Platz für seine Breite plus zugenommene Maschen links/rechts. */
 function knitLayout(pr, n) {
-  const segs = []; let x = 0;
-  pr.layout.forEach((it, idx) => {
-    if (!it.id) it.id = uid();
-    const plain = it.kind === 'plain';
-    const p = plain ? plainPat(it) : patById(pr, it.pid); if (!p) return;
-    const off = plain ? 0 : (it.off || 0), m = itemMask(pr, it, p, n), start = x;
+  const segs = [], { items, shape } = layItems(pr); let x = 0;
+  for (const { it, idx, p, ext, plain } of items) {
+    const off = plain ? 0 : offOf(pr, it), m = itemMask(pr, it, p, n), start = x;
     x += m.extL; const x0 = x; x += p.w + m.extR;
-    segs.push({ it, idx, p, m, off, plain, ed: itemEdits(pr, it), start, x0, end: x });
-  });
-  const lay = { segs, total: x, pr };
+    segs.push({ it, idx, p, m, off, plain, ext, ed: itemEdits(pr, it), start, x0, end: x });
+  }
+  const lay = { segs, total: x, pr, shape };
   layForm(lay);
   return lay;
 }
 /* Form (z. B. Trapez): welche globalen Spalten in Reihe d sichtbar sind */
 function layForm(lay) {
-  const g = []; for (const sg of lay.segs) for (let c = 0; c < sg.p.w; c++) g.push(sg.x0 + c);
-  const s = FormCore.shape(lay.pr.form, g.length), W = g.length;
-  lay.g = g; lay.shape = s;
+  const g = [], keys = []; let b = 0;   // keys: Spaltenname für die Reihen vor dem Muster, unabhängig von neuen Spalten
+  for (const sg of lay.segs) for (let c = 0; c < sg.p.w; c++) { g.push(sg.x0 + c); keys.push(sg.ext === 'L' ? 'L' + (sg.p.w - c) : sg.ext === 'R' ? 'R' + (c + 1) : b++); }
+  const s = lay.shape, W = g.length;
+  lay.g = g; lay.keys = keys;
   lay.lo = d => { const a = s.lo(d); return a <= 0 ? 0 : g[a]; };
   lay.hi = d => { const z = s.hi(d); return z >= W ? lay.total : g[z - 1] + 1; };
   lay.vis = (d, gc) => !s.on || (gc >= lay.lo(d) && gc < lay.hi(d));
@@ -420,7 +471,7 @@ function rowStitchCols(lay, d) {
 }
 const plainName = it => `${it.n} M ${it.s === 'p' ? 'links' : 'rechts'}`;
 // Text zum Startversatz eines eingesetzten Musters
-const offText = it => !it.off ? '' : it.off > 0 ? `startet in Reihe ${cur ? rowNo(cur, it.off) : it.off + 1}` : `beginnt in Reihe ${cur ? rowNo(cur, 0) : 1} mit Musterreihe ${1 - it.off}`;
+const offText = it => cur && cur.cont && cur.cont.base && patById(cur, it.pid) ? `beginnt mit Musterreihe ${rowAtOff(patById(cur, it.pid), 0, offOf(cur, it)).r + 1}` : !it.off ? '' : it.off > 0 ? `startet in Reihe ${cur ? rowNo(cur, it.off) : it.off + 1}` : `beginnt in Reihe ${cur ? rowNo(cur, 0) : 1} mit Musterreihe ${1 - it.off}`;
 
 function clearCableAt(p, r, c) {
   const s = p.sym[r][c];
@@ -667,15 +718,12 @@ function patThumb(cv, p) {
 // labels: große Übersicht im Projekt (Namen, Reihennummern, Start-Markierung, Auswahl)
 function layoutThumb(cv, pr, { labels = false, maxCell = 10, sel = -1 } = {}) {
   const ctx = cv.getContext('2d');
-  const items = pr.layout.map((it, idx) => {
-    if (it.kind === 'plain') return { it, idx, w: it.n };
-    const p = patById(pr, it.pid);
-    return { it, idx, p, w: p ? p.w : 0 };
-  }).filter(s => s.w);
+  const li = layItems(pr);
+  const items = li.items.map(s => ({ it: s.it, idx: s.idx, p: s.plain ? null : s.p, w: s.p.w, ext: s.ext }));
   const total = items.reduce((a, s) => a + s.w, 0);
   const hMax = Math.max(8, ...items.filter(s => s.p).map(s => s.p.h));
   const maxOff = Math.max(0, ...items.map(s => Math.abs(s.it.off || 0)));
-  const shp = FormCore.shape(pr.form, total), stp = labels ? stopOf(pr) : { on: false };
+  const shp = li.shape, stp = labels ? stopOf(pr) : { on: false };
   const rows = !labels ? hMax : stp.on ? Math.min(160, stp.i + 1) : Math.min(shp.on ? 120 : 64, Math.max(hMax * 2, hMax + maxOff + 2, shp.on ? shp.rows + 6 : 0));
   const d = DPR(), gut = labels ? 22 : 0;
   const W = cv.parentElement && labels ? Math.max(cv.parentElement.clientWidth - 16 - gut, 200) : cv.width;
@@ -697,18 +745,18 @@ function layoutThumb(cv, pr, { labels = false, maxCell = 10, sel = -1 } = {}) {
       let f;
       if (!s.p) f = s.it.s === 'p' ? '#e3d8cb' : '#fffdf9';
       else {
-        const r = rowAtOff(s.p, i, s.it.off || 0).r, sy = s.p.sym[r][c];
+        const r = rowAtOff(s.p, i, offOf(pr, s.it)).r, sy = s.p.sym[r][c];
         f = cellBg(s.p, r, c, 'both');
         if (f === '#ffffff') f = sy === 'p' ? '#e3d8cb' : (sy === 'cable' || sy === 'cov') ? '#c9a27e' : '#fffdf9';
       }
       if (labels && shp.on) { if (x + c < shp.lo(i) || x + c >= shp.hi(i)) continue; if (pr.form.edgeSym !== '' && (x + c < shp.lo(i) + shp.edge || x + c >= shp.hi(i) - shp.edge)) f = '#b9aa9b'; }
       ctx.fillStyle = f; ctx.fillRect(ox + (x + c) * cs, oy + (rows - 1 - i) * cs, Math.ceil(cs), Math.ceil(cs));
     }
-    geo.segs.push({ idx: s.it.kind === 'pat' ? s.idx : -1, x0: ox + x * cs, x1: ox + (x + s.w) * cs });
+    geo.segs.push({ idx: s.it.kind === 'pat' && !s.ext ? s.idx : -1, x0: ox + x * cs, x1: ox + (x + s.w) * cs });
     if (labels) {
       ctx.strokeStyle = '#2d2620'; ctx.lineWidth = 1; ctx.strokeRect(ox + x * cs + .5, oy + .5, s.w * cs - 1, rows * cs - 1);
       // Start-Markierung: hier beginnt Musterreihe 1 (bei verschobenen Mustern)
-      if (s.p && s.it.off) {
+      if (s.p && !s.ext && s.it.off && !(pr.cont && pr.cont.base)) {
         for (let i = 0; i < rows; i++) {
           const rr = rowAtOff(s.p, i, s.it.off);
           if (rr.r === 0 && rr.sat === 0) {
@@ -717,12 +765,12 @@ function layoutThumb(cv, pr, { labels = false, maxCell = 10, sel = -1 } = {}) {
           }
         }
       }
-      const name = s.p ? s.p.name : `${s.it.n}${s.it.s === 'p' ? ' li' : ' re'}`;
+      const name = s.ext ? '' : s.p ? s.p.name : `${s.it.n}${s.it.s === 'p' ? ' li' : ' re'}`;
       ctx.fillStyle = '#2d2620'; ctx.font = `11px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       const maxW = s.w * cs - 2;
       let t = name; while (t.length > 1 && ctx.measureText(t).width > maxW) t = t.slice(0, -1);
       if (maxW > 8) ctx.fillText(t, ox + (x + s.w / 2) * cs, 9);
-      if (s.idx === sel) { ctx.strokeStyle = '#e4572e'; ctx.lineWidth = 3; ctx.strokeRect(ox + x * cs - 1.5, oy - 1.5, s.w * cs + 3, rows * cs + 3); }
+      if (s.idx === sel && !s.ext) { ctx.strokeStyle = '#e4572e'; ctx.lineWidth = 3; ctx.strokeRect(ox + x * cs - 1.5, oy - 1.5, s.w * cs + 3, rows * cs + 3); }
     }
     x += s.w;
   }
@@ -1068,7 +1116,7 @@ class KnitView extends ViewBase {
     }
     // Trennlinien zwischen den Mustern + Linie, wo ein Mustersatz neu beginnt
     ctx.beginPath();
-    for (const sg of lay.segs) for (const gx of [sg.start, sg.end]) { const x = Math.round(this.colX(gx)) + .5; ctx.moveTo(x, gTop); ctx.lineTo(x, pBot); }
+    for (const sg of lay.segs) for (const gx of [sg.start, sg.end]) { if (sg.ext && !sg.plain && gx === (sg.ext === 'L' ? sg.end : sg.start)) continue; const x = Math.round(this.colX(gx)) + .5; ctx.moveTo(x, gTop); ctx.lineTo(x, pBot); }
     ctx.strokeStyle = '#2d2620'; ctx.lineWidth = 1.5; ctx.stroke(); ctx.lineWidth = 1;
     ctx.beginPath();
     for (const sg of lay.segs) {
@@ -1103,7 +1151,7 @@ class KnitView extends ViewBase {
       ctx.stroke();
       if (view !== 'col') for (let dd = pLo; dd <= dHi; dd++) {
         const e = lay.shape.ev(dd); if (!e) continue;
-        for (const [n, gx] of [[e.l, lay.lo(dd) + lay.shape.edge], [e.r, lay.hi(dd) - lay.shape.edge]]) if (n) FormUI.mark(ctx, this.colX(gx), this.rowY(dd) + cs / 2, cs, n);
+        for (const [n, gx] of [[e.l, lay.lo(dd) + lay.shape.edge], [e.r, lay.hi(dd) - lay.shape.edge]]) if (n) FormUI.mark(ctx, this.colX(gx), this.rowY(dd) + cs / 2, cs, n, FormUI.leanAt(pr, gx === lay.lo(dd) + lay.shape.edge));
       }
     }
     // Reihen vor dem Muster
@@ -1115,7 +1163,7 @@ class KnitView extends ViewBase {
     ctx.lineWidth = 3.5; ctx.strokeStyle = '#e4572e'; ctx.strokeRect(this.colX(lay.lo(Math.max(0, active))) - 2, ay - 2, (lay.hi(Math.max(0, active)) - lay.lo(Math.max(0, active))) * cs + 4, cs + 4);
     FormUI.drawLines(this, ctx, lay, gTop);
     // per Doppelklick ausgewähltes Muster (zum Hoch-/Runterschieben): kräftig umrahmt
-    const selSg = lay.segs.find(s => s.idx === Knit.sel && !s.plain);
+    const selSg = lay.segs.find(s => s.idx === Knit.sel && !s.plain && !s.ext);
     if (selSg) {
       const x0 = this.colX(selSg.start), w = (selSg.end - selSg.start) * cs, y0 = Math.max(gTop, M.t - 4), y1 = Math.min(gBot, this.H);
       ctx.fillStyle = 'rgba(45,106,138,.10)'; ctx.fillRect(x0, y0, w, y1 - y0);
@@ -1130,7 +1178,7 @@ class KnitView extends ViewBase {
     if (active >= 0 && lay.segs.some(s => !s.plain)) {
       ctx.font = `bold 11px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       for (const sg of lay.segs) {
-        if (sg.plain || sg.end <= lay.lo(active) || sg.start >= lay.hi(active)) continue;
+        if (sg.plain || sg.ext || sg.end <= lay.lo(active) || sg.start >= lay.hi(active)) continue;
         const r = rowAtOff(sg.p, active, sg.off).r, wPx = (sg.end - sg.start) * cs;
         let t = `${sg.p.name} ${r + 1}/${sg.p.h}`;
         if (ctx.measureText(t).width > wPx - 6) t = `${r + 1}/${sg.p.h}`;
@@ -1434,7 +1482,7 @@ const List = {
       s.close();
       const m = b.dataset.m;
       if (m === 'ren') { const n = await ask('Neuer Name', { input: pr.name, ok: 'Speichern' }); if (n && n.trim()) { pr.name = n.trim(); await DB.put(pr); this.render(); } }
-      if (m === 'dup') { const c = JSON.parse(JSON.stringify(pr)); Object.assign(c, { id: uid(), name: pr.name + ' (Kopie)', created: Date.now(), updated: Date.now() }); (c.lessons || []).forEach(l => Object.assign(l, { id: uid(), done: false })); [c, ...(c.lessons || [])].forEach(toStart); projects.push(c); await DB.put(c); this.render(); }
+      if (m === 'dup') { const c = JSON.parse(JSON.stringify(pr)); Object.assign(c, { id: uid(), name: pr.name + ' (Kopie)', created: Date.now(), updated: Date.now() }); Weiter.newIds(c); (c.lessons || []).forEach(l => { l.done = false; }); [c, ...(c.lessons || [])].forEach(toStart); projects.push(c); await DB.put(c); this.render(); }
       if (m === 'exp') exportProject(pr);
       if (m === 'del' && await ask(`„${pr.name}“ löschen?`, { text: 'Das Projekt mit allen Mustern und deinem Fortschritt ist danach weg. Das kann nicht rückgängig gemacht werden.', ok: 'Endgültig löschen', danger: true })) {
         try { await DB.del(pr.id); projects = projects.filter(x => x.id !== pr.id); this.render(); toast('Gelöscht'); }
@@ -1469,7 +1517,7 @@ $('#file-import').onchange = async e => {
     saveCustom();
     delete o.app; delete o.customDefs;
     const pr = migrate(o); pr.id = uid(); pr.updated = Date.now(); pr.vk = null;
-    (pr.lessons || []).forEach(l => { l.id = uid(); l.vk = null; });
+    Weiter.newIds(pr); (pr.lessons || []).forEach(l => { l.vk = null; });
     projects.push(pr); await DB.put(pr); List.render(); toast('Importiert: ' + pr.name);
   } catch (err) { toast('Import fehlgeschlagen: ' + err.message, 4000); }
 };
@@ -1509,7 +1557,7 @@ const Proj = {
         <div class="lay-list">${pr.layout.map((it, i) => {
           const p = it.kind === 'pat' ? patById(pr, it.pid) : null;
           const nm = p ? esc(p.name) : plainName(it);
-          const sub = p ? `${p.w} M · wiederholt alle ${p.rep.to - p.rep.from + 1} Reihen${it.off ? ' · ' + offText(it) : ''}` : 'Zwischenmaschen';
+          const sub = p ? `${p.w} M · wiederholt alle ${p.rep.to - p.rep.from + 1} Reihen${offText(it) ? ' · ' + offText(it) : ''}` : 'Zwischenmaschen';
           return `<div class="lay-item" data-i="${i}"><span class="num">${i + 1}</span>
             <span class="nm"><b>${nm}</b><small>${sub}</small></span>
             <button class="btn ghost icon" data-l="left" title="Nach links" ${i === 0 ? 'disabled' : ''}>◀</button>
@@ -1574,7 +1622,7 @@ const Proj = {
     ctl.innerHTML = `<div class="off-box"><span><b>${esc(p.name)}</b> ${offText(it) || 'startet in Reihe ' + rowNo(cur, 0)}</span>
       <button class="btn" data-o="1" title="Später beginnen (hoch)">▲</button>
       <button class="btn" data-o="-1" title="Früher beginnen (runter)">▼</button>
-      ${it.off ? '<button class="btn ghost" data-o="0">Zurück auf 1</button>' : ''}
+      ${it.off && !(pr.cont && pr.cont.base) ? '<button class="btn ghost" data-o="0">Zurück auf 1</button>' : ''}
       <button class="btn ghost icon" data-o="x" title="Fertig">✕</button></div>`;
     ctl.querySelectorAll('[data-o]').forEach(b => b.onclick = () => {
       const o = b.dataset.o;
@@ -1590,7 +1638,7 @@ const Proj = {
     this.drawPreview();
     const sub = $(`#proj-body .lay-item:not(.lk-item)[data-i="${this.sel}"] small`);
     const p = patById(pr, it.pid);
-    if (sub && p) sub.textContent = `${p.w} M · wiederholt alle ${p.rep.to - p.rep.from + 1} Reihen${it.off ? ' · ' + offText(it) : ''}`;
+    if (sub && p) sub.textContent = `${p.w} M · wiederholt alle ${p.rep.to - p.rep.from + 1} Reihen${offText(it) ? ' · ' + offText(it) : ''}`;
   },
   layoutAct(i, a) {
     const pr = cur, L = pr.layout;
@@ -1706,6 +1754,7 @@ const Knit = {
     if (pre && !pre.k) { $('#knit-arrow').textContent = '•'; $('#knit-side').textContent = 'Vorher'; $('#knit-dir').classList.remove('ws'); }
     const lay = knitLayout(pr, Math.max(0, pr.abs) + 3), sub = [`${rowStitchCols(lay, pr.abs).length} M`];
     const pats = lay.segs.filter(s => !s.plain);
+    if (pr.cont && pr.cont.rows && rowNo(pr, pr.abs)) sub.push(`insgesamt Reihe ${pr.cont.rows + rowNo(pr, pr.abs)}`);
     if (pre) { if (pre.k && pre.t) sub.push(pre.t); }
     else if (new Set(pats.map(s => s.p.id)).size === 1) {
       const p = pats[0].p, { r, sat } = rowAtOff(p, pr.abs, pats[0].off);
@@ -1735,7 +1784,7 @@ const Knit = {
     for (const it of pr.abs < 0 ? [] : pr.layout) {
       if (it.kind !== 'pat') continue;
       const p = patById(pr, it.pid); if (!p) continue;
-      const { r, sat } = rowAtOff(p, pr.abs, it.off || 0);
+      const { r, sat } = rowAtOff(p, pr.abs, offOf(pr, it));
       if (r === p.rep.from - 1 && sat > 0) starts.add(`${p.name} wieder ab Reihe ${p.rep.from}`);
     }
     if (starts.size) toast(`Neuer Mustersatz: ${[...starts].join(', ')}`, 2600);
@@ -1915,7 +1964,7 @@ const Knit = {
     if (!h) return;
     const sg = h.d >= 0 && knitView.lay && knitView.lay.segs.find(s => h.gc >= s.start && h.gc < s.end);
     $('#info').hidden = true;
-    this.sel = sg && !sg.plain ? sg.idx : -1;
+    this.sel = sg && !sg.plain && !sg.ext ? sg.idx : -1;
     this.selUI(); knitView.draw();
   },
   shift(d) {
@@ -1933,7 +1982,7 @@ const Knit = {
     box.innerHTML = `<span><b>${esc(p.name)}</b> ${offText(it) || 'startet in Reihe ' + rowNo(cur, 0)}</span>
       <button class="btn" data-o="1" title="Hoch – später beginnen (Pfeiltaste ↑)">▲</button>
       <button class="btn" data-o="-1" title="Runter – früher beginnen (Pfeiltaste ↓)">▼</button>
-      ${it.off ? '<button class="btn ghost" data-o="0">Zurück auf 1</button>' : ''}
+      ${it.off && !(pr.cont && pr.cont.base) ? '<button class="btn ghost" data-o="0">Zurück auf 1</button>' : ''}
       <button class="btn primary" data-o="x">Fertig</button>`;
     box.querySelectorAll('[data-o]').forEach(b => b.onclick = () => {
       const o = b.dataset.o;
