@@ -1,6 +1,6 @@
 // Netzwerk zuerst (immer neueste Version), offline aus dem Cache.
-const CACHE = 'reihenweise-v12';
-const ASSETS = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
+const CACHE = 'reihenweise-v13';
+const ASSETS = ['./', 'index.html', 'style.css', 'app.js', 'schnitt.css', 'schnitt-core.js', 'schnitt.js', 'manifest.webmanifest',
   'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {

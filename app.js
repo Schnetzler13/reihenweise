@@ -89,8 +89,10 @@ function toast(msg, ms = 2200) {
 }
 
 /* ---------- Einstellungen (global) ---------- */
-const SET = Object.assign({ btnLeft: false, rsArrow: '→' }, JSON.parse(localStorage.getItem('rw-set') || '{}'));
+const SET = Object.assign({ btnLeft: false, rsArrow: '←' }, JSON.parse(localStorage.getItem('rw-set') || '{}'));
 const saveSet = () => localStorage.setItem('rw-set', JSON.stringify(SET));
+// 30.11.2026: Hinreihe wird von rechts nach links gelesen (einmalig umstellen, danach frei wählbar)
+if (SET.dir !== 2) { SET.rsArrow = '←'; SET.dir = 2; saveSet(); }
 
 /* ---------- Speicher (IndexedDB) ---------- */
 const DB = {
@@ -1089,7 +1091,7 @@ class KnitView extends ViewBase {
 let screenNow = 'list';
 function show(name) {
   screenNow = name;
-  for (const s of ['list', 'lib', 'proj', 'edit', 'knit']) $('#scr-' + s).hidden = s !== name;
+  for (const s of ['list', 'lib', 'cut', 'proj', 'edit', 'knit']) $('#scr-' + s).hidden = s !== name;
   if (name === 'lib') { libEdit = true; cur = null; Lib.render(); }
   if (name === 'proj') libEdit = false;
   $('#info').hidden = true;

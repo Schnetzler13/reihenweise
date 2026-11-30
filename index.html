@@ -11,7 +11,8 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-192.png">
-<link rel="stylesheet" href="style.css?v=12">
+<link rel="stylesheet" href="style.css?v=13">
+<link rel="stylesheet" href="schnitt.css?v=13">
 <title>Reihenweise</title>
 </head>
 <body>
@@ -21,12 +22,23 @@
   <header class="bar">
     <h1>Reihenweise</h1>
     <div class="sp"></div>
+    <button id="btn-cut" class="btn">Schnitte</button>
     <button id="btn-lib" class="btn">Meine Muster</button>
     <button id="btn-import" class="btn ghost icon" title="Projekt-Datei importieren">⤓</button>
   </header>
   <main id="proj-list" class="list"></main>
   <button id="btn-new" class="fab">+ Neues Projekt</button>
   <input type="file" id="file-import" accept=".json,application/json" hidden>
+</section>
+
+<!-- ===== Schnitte nach Maß ===== -->
+<section id="scr-cut" class="screen" hidden>
+  <header class="bar">
+    <button class="btn ghost" id="cut-back">‹ Projekte</button>
+    <h2 id="cut-title" class="title keep">Schnitte</h2>
+    <div class="sp"></div>
+  </header>
+  <main id="cut-body" class="ct-body"></main>
 </section>
 
 <!-- ===== Meine Muster (Bibliothek) ===== -->
@@ -118,6 +130,8 @@
 </section>
 
 <div id="toast" class="toast" hidden></div>
-<script src="app.js?v=12"></script>
+<script src="app.js?v=13"></script>
+<script src="schnitt-core.js?v=13"></script>
+<script src="schnitt.js?v=13"></script>
 </body>
 </html>
