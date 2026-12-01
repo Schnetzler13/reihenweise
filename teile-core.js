@@ -20,14 +20,14 @@
     o.ins = {}; for (const k in p.ins || {}) { const [r, c] = k.split(',').map(Number); o.ins[row(r, W - c)] = p.ins[k]; }
     // Vorlagenfoto passt gespiegelt nicht mehr: weglegen, beim Zurückspiegeln ist es wieder da
     if (p.img) { o.img = null; o.imgOff = p.img; } else if (p.imgOff) { o.img = p.imgOff; delete o.imgOff; }
-    o.ve = null; delete o.auto;
+    o.ve = null; delete o.auto; delete o.rw; delete o.rf;
     return o;
   }
   // Neues Muster aus einzelnen Spalten von p. Zöpfe nur, wenn alle ihre Maschen dabei sind.
   function crop(p, cols, name) {
     const w = cols.length, inside = c => c >= 0 && c < p.w, edge = (r, c) => { const s = p.sym[r][c < 0 ? 0 : p.w - 1]; return s === 'p' || s === 'k' ? s : 'k'; };
     const o = { ...clone({ ...p, img: null, imgOff: null, sym: 0, col: 0, cab: 0, ins: 0 }), name, w, sym: [], col: [], cab: {}, ins: {}, img: null, ve: null };
-    for (const k of ['auto', 'imgOff', 'folder', 'src']) delete o[k];
+    for (const k of ['auto', 'imgOff', 'folder', 'src', 'rw', 'rf']) delete o[k];
     for (let r = 0; r < p.h; r++) {
       const a = cols.map(c => inside(c) ? p.sym[r][c] : edge(r, c));
       for (let j = 0; j < w; j++) {

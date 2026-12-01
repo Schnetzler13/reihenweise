@@ -169,7 +169,7 @@ const FormUI = {
   },
   bind(body, pr) {
     const box = body.querySelector('.fm'); if (!box) return;
-    const q = s => box.querySelector(s), W = () => pr.layout.reduce((a, it) => { const p = it.kind === 'plain' ? null : patById(pr, it.pid); return a + (it.kind === 'plain' ? it.n : p ? p.w : 0); }, 0);
+    const q = s => box.querySelector(s), W = () => Basis.width(pr);
     Bau.bind(box, pr);
     const num = el => { const v = parseFloat(String(el.value).replace(',', '.')); return Number.isFinite(v) ? v : ''; };
     const msg = () => {

@@ -90,7 +90,7 @@ const Lek = {
           <button class="btn ghost icon" data-a="down" title="Nach unten" ${i < n - 1 ? '' : 'disabled'}>▼</button>
           <button class="btn" data-a="edit">Bearbeiten</button><button class="btn primary" data-a="start">Starten</button>
           <button class="btn ghost icon" data-a="more" title="Mehr">⋯</button></span></div>`).join('') || '<p class="hint">Noch keine Lektion.</p>'}</div>
-        <div class="row-btns"><button class="btn" id="lk-add">+ Lektion</button>${Basis.clip ? `<button class="btn" id="lk-paste">Einfügen: ${esc(Basis.clip.l.name)}${Basis.clip.mir ? ' (gespiegelt)' : ''}</button>` : ''}</div>${!pr.patterns.length && Lib.patternsOf(pr).length ? '<div class="row-btns"><button class="btn ghost" id="pj-take">Alle Muster in „Meine Muster“ übernehmen</button></div>' : ''}</div>
+        <div class="row-btns">${Pulli.has(pr) ? '<button class="btn primary" id="lk-end">Ganzer Pulli</button>' : ''}<button class="btn" id="lk-add">+ Lektion</button>${Basis.clip ? `<button class="btn" id="lk-paste">Einfügen: ${esc(Basis.clip.l.name)}${Basis.clip.mir ? ' (gespiegelt)' : ''}</button>` : ''}</div>${!pr.patterns.length && Lib.patternsOf(pr).length ? '<div class="row-btns"><button class="btn ghost" id="pj-take">Alle Muster in „Meine Muster“ übernehmen</button></div>' : ''}</div>
       <div class="sec"><h3>Garn</h3>
         <label class="gn-row"><span>Garn der Anleitung</span><select id="lk-ya">${Garn.options(a, 'nicht gewählt')}</select></label>
         <label class="gn-row"><span>Ich stricke mit</span><select id="lk-yb">${Garn.options(b, 'wie Anleitung')}</select></label>
@@ -100,6 +100,7 @@ const Lek = {
   bindRoot(body, pr) {
     const q = s => body.querySelector(s), redraw = () => Proj.render();
     q('#lk-ptext').oninput = e => this.type(pr, 'text', e.target.value);
+    if (q('#lk-end')) q('#lk-end').onclick = () => Pulli.open(pr);
     q('#lk-add').onclick = () => this.add(pr);
     if (q('#lk-paste')) q('#lk-paste').onclick = () => Basis.paste(pr);
     q('#lk-ynew').onclick = () => Garn.dialog(null, redraw);
@@ -169,7 +170,8 @@ const Lek = {
   startRoot(pr) { const l = pr.lessons.find(x => !x.done) || pr.lessons[0]; if (l) this.start(l); else { cur = pr; toast('Leg zuerst eine Lektion an'); show('proj'); } },
   nav(l) {
     const root = rootOf(l), i = root.lessons.indexOf(l), n = root.lessons[i + 1];
-    return { root, i, n, html: `<div class="lk-nav"><button class="btn ${l.done ? 'lk-done' : ''}" data-n="done">${l.done ? '✓ fertig' : 'Lektion fertig'}</button>${i ? '<button class="btn ghost" data-n="prev">‹ Vorige</button>' : ''}${n ? '<button class="btn" data-n="next">Nächste ›</button>' : ''}</div>` };
+    const all = Pulli.has(root) ? '<button class="btn ghost" data-n="end">Fertig ansehen</button>' : '';
+    return { root, i, n, html: `<div class="lk-nav"><button class="btn ${l.done ? 'lk-done' : ''}" data-n="done">${l.done ? '✓ fertig' : 'Lektion fertig'}</button>${i ? '<button class="btn ghost" data-n="prev">‹ Vorige</button>' : ''}${n ? '<button class="btn" data-n="next">Nächste ›</button>' : ''}${all}</div>` };
   },
   bindNav(el, l, redraw) {
     const { root, i } = this.nav(l);
@@ -177,6 +179,7 @@ const Lek = {
       const a = b.dataset.n;
       if (a === 'done') { if (l.done) Basis.open(l); else l.done = true; saveNow(); redraw(); }
       if (a === 'prev') this.start(root.lessons[i - 1]);
+      if (a === 'end') Pulli.open(root);
       if (a === 'next') this.start(root.lessons[i + 1]);
     });
   },

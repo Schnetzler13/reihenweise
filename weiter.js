@@ -52,6 +52,9 @@ const Weiter = {
   // Kopierte Projekte: neue Nummern für die Lektionen, Verbindungen bleiben erhalten
   newIds(root) {
     const map = {}; (root.lessons || []).forEach(l => { const n = uid(); map[l.id] = n; l.id = n; });
+    (root.lessons || []).forEach(l => { if (l.twin) { if (map[l.twin]) l.twin = map[l.twin]; else delete l.twin; } });
+    const E = root.end, key = o => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [map[k] || k, v]));
+    if (E) { E.main = map[E.main] || E.main; E.place = key(E.place); for (const b of E.bands || []) { b.rel = key(b.rel); if (b.groups) b.groups = b.groups.map(g => map[g] || g); } }
     (root.lessons || []).forEach(l => { if (!l.cont) return; if (map[l.cont.id]) l.cont.id = map[l.cont.id]; for (const b of l.cont.join ? l.cont.join.blocks : []) if (b.src.startsWith('les:') && map[b.src.slice(4)]) b.src = 'les:' + map[b.src.slice(4)]; });
   },
   // Auswahl „baut auf …“ (in der Lektion und in der Liste)

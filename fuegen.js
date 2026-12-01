@@ -79,7 +79,7 @@ const Join = {
     if (f && f.on) { if (!(+f.start) || f.start === J.w) Object.assign(f, { start: pl.w, at: 0 }); }
     else if (J.w == null && edge[0] && edge[1] && edge[0].edgeSym === edge[1].edgeSym && +edge[0].edge === +edge[1].edge) l.form = { on: true, start: pl.w, at: 0, edge: edge[0].edge, edgeSym: edge[0].edgeSym, lean: edge[0].lean || '', grow: null, steps: [] };
     delete l.mir;
-    delete J.rev; J.blocks.forEach(b => { delete b.sh; }); Object.assign(J, { sig: pl.sig, lay: this.layKey(l), w: pl.w });
+    delete J.rev; delete J.design; J.blocks.forEach(b => { delete b.sh; }); Object.assign(J, { sig: pl.sig, lay: this.layKey(l), w: pl.w });
     this.values(l, pl); invalidateMasks(l); l.vk = null;
     return true;
   },
@@ -88,7 +88,7 @@ const Join = {
     const J = l.cont.join, k = J.blocks.findIndex(b => b.t === 'part'), b = J.blocks[k], X = k >= 0 ? pl.bs[k].s.X : null, d = { rows: 0, k: null, ws: !!l.firstWS, end: -1 };
     if (X) {
       const e = pl.bs[k].next - 1, w = Weiter.data(X, true, e);
-      Object.assign(d, { rows: w.rows, k: w.k, ws: w.ws, end: e }); l.round = X.round;
+      Object.assign(d, { rows: w.rows, k: w.k, ws: w.ws, end: e }); if (!J.rd) l.round = X.round;
     } else if (b) { d.rows = this.num(b.row); d.ws = !l.round && d.rows % 2 === 1; }
     if (J.ws) d.ws = J.ws === 'R';
     J.blocks.forEach((b, i) => { if (pl.bs[i].s.X) b.name = pl.bs[i].s.X.name; });
@@ -104,8 +104,8 @@ const Join = {
     const J = l.cont.join, pl = this.plan(l), old = JSON.stringify(l.cont);
     if (pl.err) return pl;
     delete J.pos; J.wid = pl.bs.map(b => b.w);
-    if (this.stale(l, pl) && !Weiter.begun(l) && J.sig !== '' && (!J.lay || J.lay === this.layKey(l))) this.make(l, pl);
-    else if (!Weiter.begun(l) && J.sig) this.values(l, pl);
+    if (!J.design && this.stale(l, pl) && !Weiter.begun(l) && J.sig !== '' && (!J.lay || J.lay === this.layKey(l))) this.make(l, pl);
+    else if (!Weiter.begun(l) && (J.sig || J.design)) this.values(l, pl);
     if (JSON.stringify(l.cont) !== old) saveSoon();
     return pl;
   },
@@ -114,7 +114,7 @@ const Join = {
     const two = prev ? [prev, c.filter(x => x !== prev).pop()] : c.slice(-2);
     // liegen beide auf derselben Lektion, steht links zuerst, was dort links liegt
     const pos = x => { const ly = knitLayout(x, 4), u = Basis.under(x, ly)[0]; return u ? Basis.span(ly, 0)[0] + Basis.gx(x, ly, u.lay, u.end) : 0; };
-    if (two.every(x => x && x.cont && !x.cont.join) && two[0].cont.id === two[1].cont.id && pos(two[0]) > pos(two[1])) two.reverse();
+    if (two.length === 2 && two.every(x => x && x.cont && !x.cont.join) && two[0].cont.id === two[1].cont.id && pos(two[0]) > pos(two[1])) two.reverse();
     l.cont = { id: '', name: '', own: true, end: -1, base: 0, rows: 0, k: null, n: 0, at: 0, ws: !!l.firstWS, sure: true, join: { blocks: [part(two[0]), { t: 'new', src: '*k', n: 12, from: '', row: '', name: '' }, part(two[1])], ws: '', sig: null, lay: '' } };
     delete l.place; if (l.form && l.form.on) l.form.at = null;
   },
@@ -142,9 +142,10 @@ const Join = {
         ${r.s.plain && b.t === 'new' ? '' : inp(k, 'row', b.row, auto || '–', b.t === 'part' ? X ? 'gestrickt bis Reihe' : 'gestrickt bis Musterreihe' : X ? 'beginnt wie in Reihe' : 'beginnt mit Musterreihe')}</div>
         ${r.err ? `<p class="fm-err">${esc(r.err)}</p>` : r.warn ? `<p class="fm-warn">${esc(r.warn)}</p>` : ''}</div>`;
     }).join('');
-    const wait = this.stale(l, pl) || J.sig === '', auto = f && pl.bs[J.blocks.indexOf(f)].s.X ? (Weiter.data(pl.bs[J.blocks.indexOf(f)].s.X, true, pl.bs[J.blocks.indexOf(f)].next - 1).ws ? 'Rückreihe' : 'Hinreihe') : '';
+    const wait = !J.design && (this.stale(l, pl) || J.sig === ''), auto = f && pl.bs[J.blocks.indexOf(f)].s.X ? (Weiter.data(pl.bs[J.blocks.indexOf(f)].s.X, true, pl.bs[J.blocks.indexOf(f)].next - 1).ws ? 'Rückreihe' : 'Hinreihe') : '';
     return `<p class="hint">Die Teile liegen von links nach rechts, so wie du sie in der Strickschrift siehst. Leere Felder rechnet die App selbst aus.</p>${rows}
       <div class="row-btns"><button class="btn" data-ja="part">+ Teil</button><button class="btn" data-ja="new">+ Neue Maschen</button><button class="btn" data-ja="flip">Seiten tauschen</button></div>
+      <div class="fm-row"><label>Gestrickt wird <select data-jn="-1" data-f="rd"><option value="0">hin und zurück</option><option value="1" ${l.round ? 'selected' : ''}>in Runden</option></select></label></div>
       ${l.round ? '' : `<div class="fm-row"><label>Erste Reihe <select data-jn="-1" data-f="ws">${[['', auto ? `automatisch (${auto})` : 'wie eingestellt'], ['H', 'Hinreihe'], ['R', 'Rückreihe']].map(([v, t]) => `<option value="${v}" ${(J.ws || '') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label></div>`}
       ${pl.err ? '<p class="fm-err">Es fehlt noch etwas, siehe oben.</p>' : `<p class="fm-ok">${pl.bs.map(b => b.w).join(' + ')} = ${pl.w} Maschen${J.blocks.some(b => b.sh) ? ' · Teile von Hand verschoben' : ''}${l.cont.rows ? ` · insgesamt Reihe ${l.cont.rows + 1}` : ''}</p>`}
       ${!pl.err && wait ? `<p class="fm-warn">${Weiter.begun(l) ? 'Hier ist schon gestrickt' : 'Du hast die Anordnung selbst geändert'}, darum bleibt sie erst einmal so.</p>` : ''}${this.warn(l, pl) ? `<p class="fm-warn">${this.warn(l, pl)} Gehen Maschen in ein anderes Muster mit hinein, prüf die Zahl der neuen Maschen oben.</p><div class="row-btns"><button class="btn ghost" data-ja="fine">Stimmt so, nicht mehr anzeigen</button></div>` : ''}
@@ -154,6 +155,7 @@ const Join = {
     const J = l.cont.join, B = J.blocks, ch = () => { this.refresh(l); done(); };
     body.querySelectorAll('[data-jn]').forEach(el => el.onchange = () => {
       const k = +el.dataset.jn, f = el.dataset.f, v = el.value.trim();
+      if (f === 'rd') { J.rd = true; l.round = v === '1'; invalidateMasks(l); ch(); return; }
       if (f === 'ws') { J.ws = v; if (!Weiter.begun(l)) { if (v) l.firstWS = v === 'R'; } else l.firstWS = v ? v === 'R' : l.firstWS; invalidateMasks(l); ch(); return; }
       if (f === 'src') { this.pick(l, B[k], v, ch); return; }
       B[k][f] = f === 'name' ? v : this.num(v) || ''; ch();

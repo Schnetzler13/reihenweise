@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-192.png">
-<link rel="stylesheet" href="style.css?v=22">
+<link rel="stylesheet" href="style.css?v=23">
 <title>Reihenweise</title>
 </head>
 <body>
@@ -101,6 +101,23 @@
   <input type="color" id="color-pick" class="color-pick">
 </section>
 
+<!-- ===== Ganzer Pulli ===== -->
+<section id="scr-end" class="screen" hidden>
+  <header class="bar">
+    <button class="btn ghost" id="end-home">‹ Projekt</button>
+    <h2 id="end-title" class="title"></h2>
+    <div class="sp"></div>
+    <button class="btn ghost" id="end-undo">↶ Rückgängig</button>
+  </header>
+  <main class="end-main">
+    <div class="end-left">
+      <div class="end-tools"><button class="btn" id="end-flip">Umdrehen</button><button class="btn" id="end-pan">✋ Ansicht schieben</button><span class="sp"></span><button class="btn icon" id="end-out" title="Kleiner">−</button><button class="btn icon" id="end-in" title="Größer">+</button><button class="btn" id="end-fit">Alles zeigen</button></div>
+      <div class="chart-wrap" id="end-wrap"><canvas id="end-cv"></canvas></div>
+    </div>
+    <aside class="end-panel" id="end-panel"></aside>
+  </main>
+</section>
+
 <!-- ===== Strick-Modus ===== -->
 <section id="scr-knit" class="screen" hidden>
   <header class="bar knitbar">
@@ -143,16 +160,20 @@
 </section>
 
 <div id="toast" class="toast" hidden></div>
-<script src="garn-core.js?v=22"></script>
-<script src="form-core.js?v=22"></script>
-<script src="form.js?v=22"></script>
-<script src="garn.js?v=22"></script>
-<script src="lektion.js?v=22"></script>
-<script src="weiter.js?v=22"></script>
-<script src="teile-core.js?v=22"></script>
-<script src="basis.js?v=22"></script>
-<script src="fuegen.js?v=22"></script>
-<script src="schieben.js?v=22"></script>
-<script src="app.js?v=22"></script>
+<script src="garn-core.js?v=23"></script>
+<script src="form-core.js?v=23"></script>
+<script src="form.js?v=23"></script>
+<script src="garn.js?v=23"></script>
+<script src="lektion.js?v=23"></script>
+<script src="weiter.js?v=23"></script>
+<script src="teile-core.js?v=23"></script>
+<script src="basis.js?v=23"></script>
+<script src="fuegen.js?v=23"></script>
+<script src="schieben.js?v=23"></script>
+<script src="pulli-core.js?v=23"></script>
+<script src="pulli.js?v=23"></script>
+<script src="pulli-view.js?v=23"></script>
+<script src="schmal.js?v=23"></script>
+<script src="app.js?v=23"></script>
 </body>
 </html>

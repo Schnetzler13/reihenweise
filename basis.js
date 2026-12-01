@@ -15,7 +15,8 @@ const Basis = {
   end(p) {
     if (!p.layout.length) return -1;
     if (p.done && Number.isFinite(p.fin)) return p.fin;
-    const st = stopOf(p); return Math.max(-1, st.on ? st.i : p.done ? p.abs : p.abs - 1);
+    const st = stopOf(p), e = Math.max(-1, st.on ? st.i : p.done ? p.abs : p.abs - 1);
+    return st.on || p.done ? e : Math.max(e, Pulli.planning ? Pulli.len(p) : p.plan > 0 ? p.plan : -1);
   },
   text(l) {
     const c = l.cont; if (!c) return '';
@@ -52,7 +53,7 @@ const Basis = {
       if (alt) q('[data-k=alt]').onclick = () => { out = false; s.close(); };
     });
   },
-  open(p) { p.done = false; delete p.fin; },
+  open(p) { p.done = false; delete p.fin; delete p.plan; },
 
   /* ---------- Lage ---------- */
   logic(lay, gc) { let k = lay.g.indexOf(gc); if (k < 0) k = lay.g.findIndex(x => x > gc); return (k < 0 ? lay.g.length : k) - lay.shape.eL; },
@@ -84,7 +85,7 @@ const Basis = {
     }
     return out;
   },
-  itemW: (l, it) => it.kind === 'plain' ? it.n : (patById(l, it.pid) || { w: 0 }).w,
+  itemW: (l, it) => it.kind === 'plain' ? it.n : it.tn || (patById(l, it.pid) || { w: 0 }).w,
   width(l) { return l.layout.reduce((a, it) => a + this.itemW(l, it), 0); },
   fresh(l) { for (const p of this.all(l)) invalidateMasks(p); },
 
@@ -132,7 +133,7 @@ const Basis = {
           else if (lay.edge(d, gc)) s = lay.edgeSym;
           else if (c < 0 || c >= p.w) s = extSym(p, r, c);
           else {
-            s = p.sym[r][c];
+            s = lay.sym(d, sg, c, p.sym[r][c]);
             if (s === 'cable' || s === 'cov') {
               let cc = c; while (cc > 0 && p.sym[r][cc] === 'cov') cc--;
               const df = p.cab[r + ',' + cc], ok = df && lay.fits(d, sg.x0 + cc, df.w);
@@ -146,7 +147,7 @@ const Basis = {
           ctx.strokeStyle = 'rgba(45,38,32,.4)'; ctx.lineWidth = 1; ctx.strokeRect(Math.round(x) + .5, Math.round(y) + .5, cs, cs);
           if (view !== 'col' && s !== 'ns') drawGlyph(ctx, s, x, y, cs, inkFor(bg));
         }
-        const ins = insByRow(p)[r] || [], own = sg.ed ? editsByRow(sg.ed).y[d] || [] : [];
+        const ins = (insByRow(p)[r] || []).filter(c => lay.ins(d, sg, c)), own = sg.ed ? editsByRow(sg.ed).y[d] || [] : [];
         for (const c of [...ins, ...own]) { const gc = sg.x0 + c; if (gc >= lay.lo(d) && gc <= lay.hi(d) && !mine(v, gc + b.dx)) drawIns(ctx, V.colX(gc + b.dx), y + cs / 2, cs); }
       }
       const e = lay.shape.on && view !== 'col' ? lay.shape.ev(d) : null;
@@ -237,7 +238,7 @@ const Basis = {
   mirror(l) {
     invalidateMasks(l);
     const hadBase = l.cont && !l.cont.join, lay = knitLayout(l, 4), s = lay.shape, u = hadBase ? this.under(l, lay)[0] : null, baseW = u ? this.span(u.lay, u.end + 1) : null, gx = u ? this.gx(l, lay, u.lay, u.end) : 0;
-    const wOf = it => it.kind === 'plain' ? it.n : (patById(l, it.pid) || { w: 0 }).w, W = l.layout.reduce((a, it) => a + wOf(it), 0);
+    const wOf = it => this.itemW(l, it), W = l.layout.reduce((a, it) => a + wOf(it), 0);
     // Einzeländerungen
     const E = l.edits || {}, N = {};
     for (const it of l.layout) if (E[it.id]) N[it.id] = TeileCore.edits(E[it.id], wOf(it));
@@ -245,6 +246,8 @@ const Basis = {
     if (l.edits) l.edits = { ...E, ...N }; for (const k of ['grow:L', 'grow:R']) if (l.edits && !N[k]) delete l.edits[k];
     // Muster und Anordnung
     l.patterns = l.patterns.map(p => TeileCore.mirror(p, id => this.cus(id))); l.layout.reverse();
+    const turn = it => { if (it.tn) { const p = patById(l, it.pid); if (p) it.tf = p.w - PulliCore.mod((it.tf || 1) - 1 + it.tn - 1, p.w); } };
+    l.layout.forEach(turn); if (l.und) { l.und.reverse(); l.und.forEach(turn); l.undKey = Join.layKey(l); }
     // Reihen davor
     const bk = k => /^L/.test(k) ? 'R' + k.slice(1) : /^R/.test(k) ? 'L' + k.slice(1) : String(W - 1 - k);
     for (const r of l.pre || []) { if (r.s) r.s = Object.fromEntries(Object.entries(r.s).map(([k, v]) => [bk(k), TeileCore.sym(v)])); if (r.how) r.how = TeileCore.sym(r.how); }
@@ -273,6 +276,7 @@ const Basis = {
     const l = JSON.parse(JSON.stringify(c.l)), same = c.root === pr.id;
     l.id = uid(); this.open(l); l.edits = l.edits || {}; if (!Array.isArray(pr.lessons)) pr.lessons = [];
     if (l.place) delete l.place.fix;
+    if (same) l.twin = c.l.id; else delete l.twin;
     pr.lessons.push(l); migrate(l); this.fresh(l);
     if (c.mir) { this.mirror(l); l.name = TeileCore.flipName(l.name); } else if (pr.lessons.some(x => x !== l && x.name === l.name)) l.name += ' (Kopie)';
     toStart(l);

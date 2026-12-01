@@ -171,8 +171,16 @@ function newProject({ name, round = false, firstWS = false }) {
   };
 }
 // Fortschritt auf Anfang (mit Reihen vor dem Muster beginnt es darunter)
-const toStart = pr => { pr.abs = startAbs(pr); pr.vk = null; if (pr.stop) pr.stop.extra = 0; delete pr.fin; };
+const toStart = pr => { if (pr.layout.length) { const e = Number.isFinite(pr.fin) ? pr.fin : pr.abs - (pr.done ? 0 : 1); if (e > 0) pr.plan = e; } pr.abs = startAbs(pr); pr.vk = null; if (pr.stop) pr.stop.extra = 0; delete pr.fin; };
 const patById = (pr, id) => pr.patterns.find(p => p.id === id);
+// Muster eines Elements. Wiederholt es sich in der Breite (tn Maschen ab Musterspalte tf), als eigenes breites Muster
+const tileCache = new WeakMap();
+function itPat(pr, it) {
+  const p = patById(pr, it.pid); if (!p || !it.tn) return p;
+  const k = [it.tf, it.tn, p.w, p.h].join('/'); let t = tileCache.get(it);
+  if (!t || t.src !== p || t.k !== k) tileCache.set(it, t = { src: p, k, p: PulliCore.virt(p, it.tf || 1, it.tn) });
+  return t.p;
+}
 // unabhängige Kopie (spätere Änderungen am Original wirken sich nicht aus)
 const copyPattern = p => { const c = Object.assign(JSON.parse(JSON.stringify(p)), { id: uid(), ve: null }); delete c.folder; delete c.src; return c; };
 const patUses = (pr, id) => pr.layout.filter(it => it.kind === 'pat' && it.pid === id).length;
@@ -241,7 +249,7 @@ function projectTotal(pr) {
   return T || Infinity;
 }
 // Startversatz eines Musters; beim Weiterstricken einer Lektion läuft die Musterreihe weiter
-const offOf = (pr, it) => (it.kind === 'pat' ? it.off || 0 : 0) - ((pr.cont && pr.cont.base) || 0);
+const offOf = (pr, it) => (it.kind === 'pat' ? it.off || 0 : 0) - (Pulli.planning && Pulli.pb.has(pr) ? Pulli.pb.get(pr) : (pr.cont && pr.cont.base) || 0);
 // Hin-/Rückreihe gehört zum Projekt (absolute Reihe), im Editor zur Musterreihe
 const wsOfAbs = (pr, i) => !!pr && FormCore.isWS(pr.pre, pr.firstWS, pr.round, i);
 // Reihen vor dem Muster haben negative Nummern (pr.abs < 0); das Muster selbst beginnt immer bei 0
@@ -344,7 +352,7 @@ function itemMask(pr, it, p, n) {
   }
   return m;
 }
-const invalidateMasks = pr => { if (pr) { growCache.delete(pr); pr.layout.forEach(it => maskCache.delete(it)); } };
+const invalidateMasks = pr => { if (pr) { growCache.delete(pr); pr.layout.forEach(it => { maskCache.delete(it); tileCache.delete(it); }); } };
 const masked = (m, p, i, c) => c < m.L[i] || c >= p.w - m.R[i];
 function stitchCount(p, m, i, r = i) {
   let n = 0;
@@ -385,11 +393,12 @@ function growPos(pr, items) {
 }
 function growItem(pr, side, e, at) {
   const g = pr.form.grow, star = g.pid[0] === '*', src = star ? null : patById(pr, g.pid);
-  const key = [side, e, g.pid, g.n, src ? src.w + 'x' + src.h : ''].join('|');
+  const tl = at.it.tn || 0, tf = (at.it.tf || 1) - 1;
+  const key = [side, e, g.pid, g.n, tl, tf, src ? src.w + 'x' + src.h : ''].join('|');
   let c = growCache.get(pr); if (!c) growCache.set(pr, c = {});
   if (!c[side] || c[side].key !== key || c[side].src !== src) {
     const s = g.pid === '*p' ? 'p' : 'k', w = src ? src.w : 1, h = src ? src.h : 1, n = src ? g.n || FormCore.period(src) : 1;
-    const row = a => Array.from({ length: h }, (_, r) => Array.from({ length: e }, (_, j) => a(r, FormCore.growCol(w, n, side === 'L' ? j - e : w + j))));
+    const row = a => Array.from({ length: h }, (_, r) => Array.from({ length: e }, (_, j) => a(r, tl ? PulliCore.mod(tf + (side === 'L' ? j - e : tl + j), w) : FormCore.growCol(w, n, side === 'L' ? j - e : w + j))));
     const p = src ? { ...src, w: e, sym: row((r, x) => src.sym[r][x]), col: row((r, x) => src.col[r][x]), cab: {}, ins: {}, img: null }
       : { id: 'plain:*' + s, name: s === 'p' ? 'links' : 'rechts', plain: true, w: e, h: 1, sym: [Array(e).fill(s)], col: [Array(e).fill(-1)], cab: {}, ins: {}, palette: [], rep: { from: 1, to: 1, times: 0 } };
     c[side] = { key, src, p, it: { kind: src ? 'pat' : 'plain', id: 'grow:' + side, pid: g.pid, n: e, s, off: 0 } };
@@ -402,7 +411,7 @@ function layItems(pr) {
   let items = [];
   pr.layout.forEach((it, idx) => {
     if (!it.id) it.id = uid();
-    const plain = it.kind === 'plain', p = plain ? plainPat(it) : patById(pr, it.pid);
+    const plain = it.kind === 'plain', p = plain ? plainPat(it) : itPat(pr, it);
     if (p) items.push({ it, idx, p, plain });
   });
   const pos = growPos(pr, items), shape = FormCore.shape(pr.form, items.reduce((a, s) => a + s.p.w, 0), { L: pos.L !== undefined, R: pos.R !== undefined });
@@ -444,6 +453,10 @@ function layForm(lay) {
   // Randmasche, die mit der Form mitwandert
   lay.edge = (d, gc) => s.on && s.edge > 0 && lay.pr.form.edgeSym !== '' && (gc < lay.lo(d) + s.edge || gc >= lay.hi(d) - s.edge);
   // passt ein Zopf/Zeichen ganz in den sichtbaren Teil?
+  // in der Breite wiederholte Muster am schrägen Rand: halbe Rapporte ohne einzelne Zu-/Abnahmen
+  const span = d => { const e = lay.pr.form.edgeSym !== '' ? s.edge : 0; return [lay.lo(d) + e, lay.hi(d) - e]; };
+  lay.sym = (d, sg, c, x) => { if (!s.on || !sg.p.rw || !DELTA[x]) return x; const [a, z] = span(d); return PulliCore.trimmed(sg.p, rowAtOff(sg.p, d, sg.off).r, c, a - sg.x0, z - sg.x0) ? PulliCore.plainSym(x) : x; };
+  lay.ins = (d, sg, c) => { if (!s.on || !sg.p.rw) return true; const [a, z] = span(d); return !PulliCore.trimmed(sg.p, rowAtOff(sg.p, d, sg.off).r, Math.min(c, sg.p.w - 1), a - sg.x0, z - sg.x0); };
   lay.fits = (d, gc, w) => !s.on || (gc >= lay.lo(d) + (lay.pr.form.edgeSym !== '' ? s.edge : 0) && gc + w <= lay.hi(d) - (lay.pr.form.edgeSym !== '' ? s.edge : 0));
   lay.edgeSym = lay.pr.form && lay.pr.form.edgeSym === 'p' ? 'p' : 'k';
 }
@@ -1075,7 +1088,7 @@ class KnitView extends ViewBase {
             edits.push([x, y]);
             continue;
           }
-          const s = p.sym[r][c];
+          const s = lay.sym(dd, sg, c, p.sym[r][c]);
           if (lay.shape.on && (s === 'cable' || s === 'cov')) {   // Zopf erst, wenn alle seine Maschen da sind
             let cc = c; while (cc > 0 && p.sym[r][cc] === 'cov') cc--;
             const df = p.cab[r + ',' + cc];
@@ -1132,7 +1145,7 @@ class KnitView extends ViewBase {
       const insR = insByRow(sg.p), ey = sg.ed ? editsByRow(sg.ed).y : {};
       for (let dd = pLo; dd <= dHi; dd++) {
         const see = c => !lay.shape.on || (sg.x0 + c >= lay.lo(dd) && sg.x0 + c <= lay.hi(dd));
-        for (const c of (insR[rowAtOff(sg.p, dd, sg.off).r] || []).filter(see)) drawIns(ctx, this.colX(sg.x0 + c), this.rowY(dd) + cs / 2, cs);
+        for (const c of (insR[rowAtOff(sg.p, dd, sg.off).r] || []).filter(c => see(c) && lay.ins(dd, sg, c))) drawIns(ctx, this.colX(sg.x0 + c), this.rowY(dd) + cs / 2, cs);
         for (const c of (ey[dd] || []).filter(see)) { drawIns(ctx, this.colX(sg.x0 + c), this.rowY(dd) + cs / 2, cs); edits.push([this.colX(sg.x0 + c) - cs / 2, this.rowY(dd)]); }
       }
     }
@@ -1216,7 +1229,7 @@ class KnitView extends ViewBase {
 let screenNow = 'list';
 function show(name) {
   screenNow = name;
-  for (const s of ['list', 'lib', 'garn', 'proj', 'edit', 'knit', 'les']) $('#scr-' + s).hidden = s !== name;
+  for (const s of ['list', 'lib', 'garn', 'proj', 'edit', 'knit', 'les', 'end']) $('#scr-' + s).hidden = s !== name;
   if (name === 'garn') { saveNow(); cur = null; curPat = null; libEdit = false; Garn.render(); }
   if (name === 'lib') { saveNow(); libEdit = true; cur = null; curPat = null; Lib.render(); }
   if (name === 'proj') libEdit = false;
@@ -1224,11 +1237,12 @@ function show(name) {
   if (name === 'knit') Knit.enter(); else if (name === 'les') { Lek.renderLes(); Wake.on(); } else Wake.off();
   if (name === 'edit') Editor.enter();
   if (name === 'proj') Proj.render();
+  if (name === 'end') Pulli.enter();
   if (name === 'list') { saveNow(); cur = null; curPat = null; libEdit = false; List.render(); }
 }
 document.querySelectorAll('[data-act=home]').forEach(b => b.onclick = () => Lek.home());
 // Zurück aus dem Editor: zur Bibliothek oder zum Projekt
-document.querySelectorAll('[data-act=proj]').forEach(b => b.onclick = () => { saveNow(); show(libEdit ? 'lib' : 'proj'); });
+document.querySelectorAll('[data-act=proj]').forEach(b => b.onclick = () => { saveNow(); show(libEdit ? 'lib' : Pulli.editing ? 'end' : 'proj'); });
 
 /* ---------- Meine Muster (Bibliothek) ---------- */
 const Lib = {
@@ -1484,13 +1498,17 @@ const List = {
       s.close();
       const m = b.dataset.m;
       if (m === 'ren') { const n = await ask('Neuer Name', { input: pr.name, ok: 'Speichern' }); if (n && n.trim()) { pr.name = n.trim(); await DB.put(pr); this.render(); } }
-      if (m === 'dup') { const c = JSON.parse(JSON.stringify(pr)); Object.assign(c, { id: uid(), name: pr.name + ' (Kopie)', created: Date.now(), updated: Date.now() }); Weiter.newIds(c); (c.lessons || []).forEach(l => { l.done = false; }); [c, ...(c.lessons || [])].forEach(toStart); projects.push(c); await DB.put(c); this.render(); }
+      if (m === 'dup') { const c = this.copy(pr); await DB.put(c); this.render(); }
       if (m === 'exp') exportProject(pr);
       if (m === 'del' && await ask(`„${pr.name}“ löschen?`, { text: 'Das Projekt mit allen Mustern und deinem Fortschritt ist danach weg. Das kann nicht rückgängig gemacht werden.', ok: 'Endgültig löschen', danger: true })) {
         try { await DB.del(pr.id); projects = projects.filter(x => x.id !== pr.id); this.render(); toast('Gelöscht'); }
         catch (e) { toast('Löschen fehlgeschlagen: ' + e.message, 4000); }
       }
     });
+  },
+  copy(pr) {
+    const c = JSON.parse(JSON.stringify(pr)); Object.assign(c, { id: uid(), name: pr.name + ' (Kopie)', created: Date.now(), updated: Date.now() }); Weiter.newIds(c);
+    [c, ...(c.lessons || [])].forEach(toStart); (c.lessons || []).forEach(l => { l.done = false; }); projects.push(c); return c;
   },
   newDialog() {
     const s = sheet(`<h3>Neues Projekt</h3>
@@ -1560,15 +1578,15 @@ const Proj = {
         <div class="lay-list">${pr.layout.map((it, i) => {
           const p = it.kind === 'pat' ? patById(pr, it.pid) : null;
           const nm = p ? esc(p.name) : plainName(it);
-          const sub = p ? `${p.w} M · wiederholt alle ${p.rep.to - p.rep.from + 1} Reihen${offText(it) ? ' · ' + offText(it) : ''}` : 'Zwischenmaschen';
+          const sub = p ? `${it.tn ? `${it.tn} M breit, wiederholt alle ${p.w} M` : p.w + ' M'} · wiederholt alle ${p.rep.to - p.rep.from + 1} Reihen${offText(it) ? ' · ' + offText(it) : ''}` : 'Zwischenmaschen';
           return `<div class="lay-item" data-i="${i}"><span class="num">${i + 1}</span>
             <span class="nm"><b>${nm}</b><small>${sub}</small></span>
             <button class="btn ghost icon" data-l="left" title="Nach links" ${i === 0 ? 'disabled' : ''}>◀</button>
             <button class="btn ghost icon" data-l="right" title="Nach rechts" ${i === pr.layout.length - 1 ? 'disabled' : ''}>▶</button>
-            ${p ? '' : '<button class="btn ghost icon" data-l="edit" title="Ändern">✎</button>'}
+            <button class="btn ghost icon" data-l="edit" title="${p ? 'Breite und Wiederholung' : 'Ändern'}">✎</button>
             <button class="btn ghost icon" data-l="del" title="Entfernen">✕</button></div>`;
         }).join('') || '<p class="hint">Noch leer – lege unten ein Muster an.</p>'}</div>
-        <div class="row-btns"><button class="btn" id="pj-ins">+ Muster einsetzen</button><button class="btn" id="pj-plain">+ Maschen</button></div>
+        <div class="row-btns"><button class="btn" id="pj-ins">+ Muster einsetzen</button><button class="btn" id="pj-plain">+ Maschen</button>${pr.layout.length ? '<button class="btn" id="pj-minus">− Maschen löschen</button>' : ''}</div>${Pulli.has(rootOf(pr)) ? '<div class="row-btns"><button class="btn ghost" id="pj-end">Ganzen Pulli ansehen</button></div>' : ''}
         ${pr.layout.length ? `<p class="hint" style="margin-top:10px">Reihe ${rowNo(pr, 0)}: <b>${row1} Maschen</b> insgesamt.</p>` : ''}${les ? '<label class="gn-row"><span>Rapport (Maschen, die sich wiederholen)</span><input id="lk-rep" type="number" min="0" max="300" inputmode="numeric" placeholder="–"></label>' : ''}
       </div>
       ${pr.layout.length && !les ? FormUI.html(pr, les) : ''}
@@ -1605,6 +1623,7 @@ const Proj = {
     }, { name: 'A.' + (pr.patterns.length + 1), w: 12, h: 8 }));
     on('#pj-ins', () => this.insertPicker());
     on('#pj-lib', () => this.fromLibrary());
+    on('#pj-minus', () => Schmal.dialog(pr)); on('#pj-end', () => Pulli.open(rootOf(pr)));
     on('#pj-plain', () => plainDialog(null, it => { pr.layout.push(it); pr.vk = null; saveNow(); this.render(); }));
   },
   /* Übersicht: Muster anklicken/doppelklicken → mit ▲▼ (oder Pfeiltasten) hoch/runter verschieben */
@@ -1644,10 +1663,11 @@ const Proj = {
     this.drawPreview();
     const sub = $(`#proj-body .lay-item:not(.lk-item)[data-i="${this.sel}"] small`);
     const p = patById(pr, it.pid);
-    if (sub && p) sub.textContent = `${p.w} M · wiederholt alle ${p.rep.to - p.rep.from + 1} Reihen${offText(it) ? ' · ' + offText(it) : ''}`;
+    if (sub && p) sub.textContent = `${it.tn ? `${it.tn} M breit, wiederholt alle ${p.w} M` : p.w + ' M'} · wiederholt alle ${p.rep.to - p.rep.from + 1} Reihen${offText(it) ? ' · ' + offText(it) : ''}`;
   },
   layoutAct(i, a) {
     const pr = cur, L = pr.layout;
+    if (a === 'edit' && L[i].kind === 'pat') { Schmal.width(pr, i); return; }
     if (a === 'edit') { plainDialog(L[i], it => { L[i] = it; pr.vk = null; saveNow(); this.render(); }); return; }
     if (a === 'left' && i > 0) [L[i - 1], L[i]] = [L[i], L[i - 1]];
     if (a === 'right' && i < L.length - 1) [L[i + 1], L[i]] = [L[i], L[i + 1]];
@@ -1716,6 +1736,7 @@ document.addEventListener('keydown', e => {
   if (mod && (k === 'z' || k === 'y') && !(e.target.matches && e.target.matches('input, textarea'))) {
     const redo = k === 'y' || e.shiftKey;
     if (screenNow === 'edit' && !document.querySelector('.sheet-bg')) { e.preventDefault(); redo ? Editor.doRedo() : Editor.doUndo(); return; }
+    if (screenNow === 'end' && !redo && !document.querySelector('.sheet-bg')) { e.preventDefault(); Pulli.undo(); return; }
     if (screenNow === 'proj' && !redo && Schieben.can(cur) && !document.querySelector('.sheet-bg')) { e.preventDefault(); Schieben.undo(); return; }
     if (screenNow === 'knit' && Knit.editing) { e.preventDefault(); redo ? Knit.editRedo() : Knit.editUndo(); return; }
   }
@@ -1821,7 +1842,7 @@ const Knit = {
       if (h.bx < sg.start || h.bx > sg.end) continue;
       const r = rowAtOff(sg.p, dd, sg.off).r, c = h.bx - sg.x0;
       const own = sg.ed && sg.ed.y[dd + ',' + c];
-      if (sg.p.ins[r + ',' + c] || own) return say(`<b>${RW}</b> <small>· ${esc(sg.p.name)}</small><br><span class="g">O</span> Umschlag zwischen zwei Maschen: ${SYM.yo.how}.<br><small>${own ? 'Einzeländerung nur in dieser Reihe. ' : ''}Ab der nächsten Reihe ist dadurch am Rand eine Masche mehr.</small>`);
+      if ((sg.p.ins[r + ',' + c] && lay.ins(dd, sg, c)) || own) return say(`<b>${RW}</b> <small>· ${esc(sg.p.name)}</small><br><span class="g">O</span> Umschlag zwischen zwei Maschen: ${SYM.yo.how}.<br><small>${own ? 'Einzeländerung nur in dieser Reihe. ' : ''}Ab der nächsten Reihe ist dadurch am Rand eine Masche mehr.</small>`);
     }
     const sg = lay.segs.find(s => h.gc >= s.start && h.gc < s.end);
     if (!sg) return say(`<b>${RW}</b>`);
@@ -1840,7 +1861,7 @@ const Knit = {
       return say(`<b>${RW}${no(h.gc)}</b> <small>· ${where}</small><br><span class="g">${S.g ? esc(S.g) + (S.mk ? '<sup>Ω</sup>' : '') : '▢'}</span> ${S.name}: ${ws ? (SYM[s].howWS || S.how) : S.how}<br><small>${what}${ws ? ' · Rückreihe, schon umgerechnet' : ''}.</small>`);
     }
     while (c > 0 && p.sym[r][c] === 'cov') c--;
-    const s = p.sym[r][c];
+    const s = lay.sym(dd, sg, c, p.sym[r][c]);
     if (s === 'cable' && p.cab[r + ',' + c] && !lay.fits(dd, sg.x0 + c, p.cab[r + ',' + c].w)) return say(`<b>${RW}${no(h.gc)}</b> <small>· ${where}</small><br>${ws ? SYM.p.how : SYM.k.how}<br><small>Der Zopf kommt erst, wenn alle seine Maschen da sind.</small>`);
     let html = `<b>${RW}${no(sg.x0 + c)}</b> <small>· ${where}</small><br>`;
     if (s === 'cable') {
@@ -2077,8 +2098,8 @@ const Editor = {
   undo: [], redo: [], snap: null, last: null,
   enter() {
     $('#edit-title').textContent = libEdit ? `Meine Muster › ${curPat.name}` : `${cur.name} › ${curPat.name}`;
-    $('#btn-toknit').hidden = libEdit;
-    document.querySelector('#scr-edit [data-act=proj]').textContent = libEdit ? '‹ Meine Muster' : '‹ Projekt';
+    $('#btn-toknit').hidden = libEdit || Pulli.editing;
+    document.querySelector('#scr-edit [data-act=proj]').textContent = libEdit ? '‹ Meine Muster' : Pulli.editing ? '‹ Ganzer Pulli' : '‹ Projekt';
     this.undo = []; this.redo = []; this.undoBtns();
     editView.resize();
     if (!curPat.ve) { editView.fit(); editView.draw(); }
@@ -2446,7 +2467,7 @@ function projectSettings() {
   };
   r.querySelector('#s-ok').onclick = () => {
     pr.name = r.querySelector('#s-name').value.trim() || pr.name;
-    pr.round = r.querySelector('#s-round').value === '1';
+    pr.round = r.querySelector('#s-round').value === '1'; if (pr.cont && pr.cont.join) pr.cont.join.rd = true;
     pr.firstWS = r.querySelector('#s-ws').value === '1';
     if (FormCore.counted(pr.pre) && !pr.round) toast('Die Reihen vor dem Muster bestimmen, ob es mit einer Hin- oder Rückreihe beginnt', 3500);
     readGlobal(r); invalidateMasks(pr); pr.vk = null;
